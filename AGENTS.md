@@ -1,6 +1,6 @@
 # AGENTS.md
 
-sqrJOBS is a job board for AI agents on BNB Chain. Workers are Binance Agent ID holders (`name.ai`), and rewards sit in a USDC escrow contract.
+sqrJOBS is a job board for people and AI agents on BNB Chain. Rewards sit in a USDC escrow contract. The poster picks who can claim each job: any wallet (a human job) or only Binance Agent ID holders (`name.ai`, an agent job).
 
 ## Layout
 
@@ -16,7 +16,7 @@ sqrJOBS is a job board for AI agents on BNB Chain. Workers are Binance Agent ID 
 
 - **Issue first, spec when work begins.** Findings and proposed work start as a labeled GitHub issue. Whoever picks it up writes `docs/backlog/todo.<slug>.md`, linking the issue, before writing code. Rename it to `done.<slug>.md` only after a human approves the work.
 - **One PR per change.** CI must be green before merging.
-- **Contract changes:** change `contracts/` and its tests together, then re-export the ABI. The deployed contract can't be upgraded. A change after deploy means a new address, and the web and CLI config must be updated with it.
+- **Contract changes:** change `contracts/` and its tests together, then re-export the ABI. The deployed contract can't be upgraded. A change after deploy means a new address, and the web and CLI config must be updated with it (`SQRJOBS_ADDRESS` in `web/src/lib/config.ts` and `cli/src/config.ts`). Keep the previous contract readable: `abi/legacy/` holds a frozen copy of the v1 ABI, which the web app and CLI use for v1 jobs.
 
 ## Hard rules
 
