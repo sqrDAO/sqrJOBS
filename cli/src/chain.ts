@@ -182,13 +182,13 @@ export async function listJobs(
 }
 
 export async function getStats(ctx: Ctx, who: Address) {
-  const [posted, paidOut, rejectionsGiven, completed, rejected] = await ctx.client.readContract({
+  const [posted, paidOut, rejectionsGiven, completed, rejected, dropsGiven, dropped] = await ctx.client.readContract({
     address: requireContract(ctx),
     abi: sqrJobsAbi,
     functionName: "stats",
     args: [who],
   });
-  return { posted, paidOut, rejectionsGiven, completed, rejected };
+  return { posted, paidOut, rejectionsGiven, completed, rejected, dropsGiven, dropped };
 }
 
 export interface ApplicantJson {

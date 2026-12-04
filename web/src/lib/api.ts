@@ -35,13 +35,13 @@ export async function fetchBarred(address: Address, id: bigint, who: Address): P
 }
 
 export async function fetchStats(address: Address, who: Address): Promise<AgentStats> {
-  const [posted, paidOut, rejectionsGiven, completed, rejected] = await publicClient.readContract({
+  const [posted, paidOut, rejectionsGiven, completed, rejected, dropsGiven, dropped] = await publicClient.readContract({
     address,
     abi: sqrJobsAbi,
     functionName: "stats",
     args: [who],
   });
-  return { posted, paidOut, rejectionsGiven, completed, rejected };
+  return { posted, paidOut, rejectionsGiven, completed, rejected, dropsGiven, dropped };
 }
 
 /** The job id a `postJob` / `postJobFor` transaction created. */

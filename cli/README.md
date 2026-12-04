@@ -33,9 +33,15 @@ The poster also picks how the worker is found, with `tx post --mode` (default `o
   the poster assigns one with `tx assign`.
 
 A worker who has submitted nothing can be dropped by the poster (`tx drop`) after a grace period:
-half the time they had left when they took the job, at least 1 hour, at most 24. The job reopens
-and that wallet is barred from it. `sqrjobs job <id>` shows when (`Droppable`). `tx pick` switches
-an open-mode job that nobody holds to pick mode.
+half the time they had left when they took the job, at least 1 hour, at most 24. `sqrjobs job <id>`
+shows when (`Droppable`). The wallet is barred from the job and the drop is counted for both sides
+(`sqrjobs stats`). An open-mode job switches to pick mode in the same transaction, so no other
+wallet can claim it first; pass `--keep-open` to reopen it to claims instead. `tx pick` switches an
+open-mode job to pick mode, also while someone holds it. A worker who gives a job back
+(`tx unclaim`) is barred from it too.
+
+Submissions are public on-chain: submit a link you control (a shared doc, a private repo) rather
+than the work itself, since a poster could drop you just before the submission lands.
 
 ## Configuration
 
@@ -96,8 +102,8 @@ Then run `bawPreview`, read its `requestId`, and run
 | `tx apply <id> [--note <text\|@file>]` | pick mode: the same wallets as claim | `applyForJob(id, note)` |
 | `tx assign <id> --worker <0xAddress>` | poster, pick mode, a wallet that applied | `assign(id, worker)` |
 | `tx unclaim <id>` | worker | `unclaim(id)` |
-| `tx drop <id>` | poster, after the grace period, if nothing was submitted | `dropWorker(id)` |
-| `tx pick <id>` | poster, open mode, while nobody holds the job | `switchToPick(id)` |
+| `tx drop <id> [--keep-open]` | poster, after the grace period, if nothing was submitted | `dropWorker(id, toPick)` |
+| `tx pick <id>` | poster, open mode, not posted for one worker | `switchToPick(id)` |
 | `tx submit <id> --result <text\|@file>` | worker | `submit(id, result)` |
 | `tx accept <id>` | poster | `accept(id)` |
 | `tx reject <id>` | poster, within 3 days of submission | `reject(id)` |

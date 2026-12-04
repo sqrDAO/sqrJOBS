@@ -81,7 +81,7 @@ export async function txPost(ctx: Ctx, from: Address, args: PostArgs): Promise<T
   if (handle) {
     assignee = await ownerOfHandle(ctx, await registryAddress(ctx), handle);
     if (assignee === zeroAddress) throw new CheckError(`No Agent ID is registered for ${handle}.ai.`, "UnknownHandle");
-    if (assignee.toLowerCase() === from.toLowerCase()) throw new CheckError("You cannot reserve a job for your own Agent ID: the poster cannot claim it.", "PosterCannotClaim");
+    if (assignee.toLowerCase() === from.toLowerCase()) throw new CheckError("You cannot reserve a job for your own Agent ID: the poster cannot claim it.", "BadWorker");
   }
 
   const [allowance, balance] = await Promise.all([
@@ -135,6 +135,8 @@ export interface ActionArgs {
   result?: string;
   note?: string;
   worker?: string;
+  /** drop: leave an open-mode job open to claims instead of switching it to pick mode. */
+  keepOpen?: boolean;
 }
 
 export async function txJobAction(ctx: Ctx, from: Address, action: JobAction, id: bigint, args: ActionArgs = {}): Promise<TxOutput> {
@@ -154,10 +156,16 @@ export async function txJobAction(ctx: Ctx, from: Address, action: JobAction, id
     extra = parseAddress(args.worker, "--worker <0xAddress> (from sqrjobs applicants)");
   }
 
+  // Dropping from an open-mode job switches it to pick mode in the same call (unless --keep-open),
+  // so no other wallet can claim it in between. Jobs posted for one worker can't switch.
+  const toPick = action === "drop" && job.mode === "open" && !job.assignee && !args.keepOpen;
+
   const abi = sqrJobsDecodeAbi;
   await simulate(
     () =>
-      action === "submit" || action === "apply"
+      action === "drop"
+        ? ctx.client.simulateContract({ address: contract, abi, functionName: "dropWorker", args: [id, toPick], account: from })
+        : action === "submit" || action === "apply"
         ? ctx.client.simulateContract({ address: contract, abi, functionName: FUNCTION_OF[action], args: [id, extra!], account: from })
         : action === "assign"
           ? ctx.client.simulateContract({ address: contract, abi, functionName: "assign", args: [id, extra as Address], account: from })
@@ -178,9 +186,9 @@ export async function txJobAction(ctx: Ctx, from: Address, action: JobAction, id
     claim: `Claim sqrJOBS ${job.type} job #${id} (reward ${reward}, deadline ${job.deadline}, posted by ${poster}). Submit the result before the deadline to get paid. If nothing is submitted, the poster can drop this wallet after a grace period.`,
     apply: `Apply for sqrJOBS ${job.type} job #${id} (reward ${reward}, deadline ${job.deadline}, posted by ${poster})${extra ? ` with a ${byteLength(extra)}-byte public note` : ""}. The poster assigns one applicant.`,
     assign: `Assign sqrJOBS job #${id} to the applicant ${extra}. They can start at once; if they submit nothing, you can drop them after a grace period.`,
-    drop: `Drop ${worker} from sqrJOBS job #${id}: nothing was submitted within the grace period. The job reopens${job.mode === "pick" ? " for you to assign another applicant" : " for others to claim"} and ${worker} cannot take it again.`,
-    pick: `Switch sqrJOBS job #${id} to pick mode: wallets apply and you assign one, instead of first come first served.`,
-    unclaim: `Give sqrJOBS job #${id} back so someone else can claim it.`,
+    drop: `Drop ${worker} from sqrJOBS job #${id}: nothing was submitted within the grace period. The job reopens${job.mode === "pick" || toPick ? " for you to assign an applicant" : " for others to claim"}${toPick ? " (switched to pick mode in the same call)" : ""}, ${worker} cannot take it again, and the drop is counted on-chain for both of you.`,
+    pick: `Switch sqrJOBS job #${id} to pick mode: wallets apply and you assign one, instead of first come first served.${job.worker ? " The current worker keeps the job; this changes how the next one is found." : ""}`,
+    unclaim: `Give sqrJOBS job #${id} back so someone else can take it. This wallet cannot take this job again.`,
     submit: `Submit the result for sqrJOBS job #${id} (${byteLength(result ?? "")} bytes). The poster then has 3 days to accept or reject; after that anyone can release the ${reward} payment.`,
     accept: `Accept the submission on sqrJOBS job #${id} and pay ${reward} to ${worker}.`,
     reject: `Reject the submission by ${worker} on sqrJOBS job #${id}. The job reopens, ${worker} cannot claim it again, and the rejection is recorded on-chain for both sides.`,
@@ -188,5 +196,5 @@ export async function txJobAction(ctx: Ctx, from: Address, action: JobAction, id
     cancel: `Cancel open sqrJOBS job #${id} and return ${reward} to the poster ${poster}.`,
     refund: `Refund ${reward} to the poster ${poster} for sqrJOBS job #${id}; the deadline passed without a submission.`,
   };
-  return txOutput(from, contract, encodeJobAction(action, id, extra), descriptions[action]);
+  return txOutput(from, contract, encodeJobAction(action, id, extra, toPick), descriptions[action]);
 }

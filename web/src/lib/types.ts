@@ -125,4 +125,8 @@ export interface AgentStats {
   rejectionsGiven: number;
   completed: number;
   rejected: number;
+  /** Workers this address dropped as a poster. */
+  dropsGiven: number;
+  /** Jobs this address was dropped from as a worker. */
+  dropped: number;
 }

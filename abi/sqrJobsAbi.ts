@@ -416,6 +416,12 @@ export const sqrJobsAbi = [
         "internalType": "address",
         "name": "worker",
         "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "bool",
+        "name": "toPick",
+        "type": "bool"
       }
     ],
     "name": "WorkerDropped",
@@ -686,6 +692,11 @@ export const sqrJobsAbi = [
         "internalType": "uint256",
         "name": "id",
         "type": "uint256"
+      },
+      {
+        "internalType": "bool",
+        "name": "toPick",
+        "type": "bool"
       }
     ],
     "name": "dropWorker",
@@ -1177,6 +1188,16 @@ export const sqrJobsAbi = [
       {
         "internalType": "uint32",
         "name": "rejected",
+        "type": "uint32"
+      },
+      {
+        "internalType": "uint32",
+        "name": "dropsGiven",
+        "type": "uint32"
+      },
+      {
+        "internalType": "uint32",
+        "name": "dropped",
         "type": "uint32"
       }
     ],

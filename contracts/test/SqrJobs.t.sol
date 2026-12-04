@@ -92,8 +92,8 @@ contract SqrJobsTest is Test {
         assertEq(usdc.balanceOf(alice), REWARD);
         assertEq(usdc.balanceOf(address(jobs)), 0);
         assertEq(uint8(_status(id)), uint8(SqrJobs.Status.Paid));
-        (, uint32 paidOut,,,) = jobs.stats(poster);
-        (,,, uint32 completed,) = jobs.stats(alice);
+        (, uint32 paidOut,,,,,) = jobs.stats(poster);
+        (,,, uint32 completed,,,) = jobs.stats(alice);
         assertEq(paidOut, 1);
         assertEq(completed, 1);
         assertEq(jobs.getJob(id).workerHandle, "alice");
@@ -155,7 +155,7 @@ contract SqrJobsTest is Test {
         vm.prank(poster);
         jobs.accept(id);
         assertEq(usdc.balanceOf(human), 1000e18 + REWARD);
-        (,,, uint32 completed,) = jobs.stats(human);
+        (,,, uint32 completed,,,) = jobs.stats(human);
         assertEq(completed, 1);
     }
 
@@ -235,6 +235,11 @@ contract SqrJobsTest is Test {
         jobs.unclaim(id);
         vm.prank(alice);
         jobs.unclaim(id);
+        assertEq(jobs.getJob(id).job.claimedAt, 0);
+        assertTrue(jobs.barred(id, alice));
+        vm.prank(alice);
+        vm.expectRevert(SqrJobs.Barred.selector);
+        jobs.claim(id);
         vm.prank(bob);
         jobs.claim(id);
         assertEq(jobs.getJob(id).job.worker, bob);
@@ -272,8 +277,8 @@ contract SqrJobsTest is Test {
         assertEq(uint8(_status(id)), uint8(SqrJobs.Status.Open));
         assertEq(jobs.getJob(id).job.result, "");
         assertTrue(jobs.barred(id, alice));
-        (,,,, uint32 rejected) = jobs.stats(alice);
-        (,, uint32 given,,) = jobs.stats(poster);
+        (,,,, uint32 rejected,,) = jobs.stats(alice);
+        (,, uint32 given,,,,) = jobs.stats(poster);
         assertEq(rejected, 1);
         assertEq(given, 1);
         vm.prank(alice);
@@ -377,31 +382,6 @@ contract SqrJobsTest is Test {
     }
 
     /// Escrow always holds exactly the rewards of unsettled jobs.
-    function testFuzz_escrowBalance(uint8 seed) public {
-        uint256 a = _post();
-        uint256 b = _post();
-        uint256 c = _post();
-        vm.prank(alice);
-        jobs.claim(a);
-        vm.prank(alice);
-        jobs.submit(a, "r");
-        if (seed % 2 == 0) {
-            vm.prank(poster);
-            jobs.accept(a);
-        }
-        if (seed % 3 == 0) {
-            vm.prank(poster);
-            jobs.cancel(b);
-        }
-        uint256 open;
-        for (uint256 i = 0; i < 3; i++) {
-            SqrJobs.Status s = _status(i);
-            if (s == SqrJobs.Status.Open || s == SqrJobs.Status.Claimed || s == SqrJobs.Status.Submitted) open += REWARD;
-        }
-        assertEq(usdc.balanceOf(address(jobs)), open);
-        c;
-    }
-
     // ---------------------------------------------------------------- pick mode, drop, bots
 
     function _postPick(SqrJobs.Kind kind) internal returns (uint256) {
@@ -426,18 +406,23 @@ contract SqrJobsTest is Test {
         vm.warp(claimedAt + 12 hours - 1);
         vm.prank(poster);
         vm.expectRevert(SqrJobs.TooEarly.selector);
-        jobs.dropWorker(id);
+        jobs.dropWorker(id, false);
 
         vm.warp(claimedAt + 12 hours);
         vm.expectEmit(true, true, false, false, address(jobs));
-        emit SqrJobs.WorkerDropped(id, bot);
+        emit SqrJobs.WorkerDropped(id, bot, false);
         vm.prank(poster);
-        jobs.dropWorker(id);
+        jobs.dropWorker(id, false);
         assertEq(uint8(_status(id)), uint8(SqrJobs.Status.Open));
         assertEq(jobs.getJob(id).job.worker, address(0));
         assertEq(jobs.getJob(id).job.claimedAt, 0);
         assertEq(jobs.dropAvailableAt(id), 0);
         assertTrue(jobs.barred(id, bot));
+        (,,,,, uint32 dropsGiven, uint32 droppedFrom) = jobs.stats(poster);
+        assertEq(dropsGiven, 1);
+        assertEq(droppedFrom, 0);
+        (,,,,,, droppedFrom) = jobs.stats(bot);
+        assertEq(droppedFrom, 1);
 
         vm.prank(bot);
         vm.expectRevert(SqrJobs.Barred.selector);
@@ -453,7 +438,7 @@ contract SqrJobsTest is Test {
     }
 
     /// Many bot wallets cannot freeze open human jobs: each one is dropped after the grace period,
-    /// and the poster can switch the job to pick mode so the next bot cannot claim at all.
+    /// and the same call switches the job to pick mode, so no fresh wallet can claim it in between.
     function test_botFarmCannotFreezeHumanJobs() public {
         uint256[] memory ids = new uint256[](5);
         for (uint256 i = 0; i < ids.length; i++) {
@@ -463,19 +448,89 @@ contract SqrJobsTest is Test {
         }
         vm.warp(block.timestamp + 12 hours);
         for (uint256 i = 0; i < ids.length; i++) {
-            vm.startPrank(poster);
-            jobs.dropWorker(ids[i]);
-            jobs.switchToPick(ids[i]);
-            vm.stopPrank();
+            vm.prank(poster);
+            jobs.dropWorker(ids[i], true);
+            // The very next transaction, from a wallet never seen before: it cannot claim.
             vm.prank(address(uint160(0xB0800 + i)));
             vm.expectRevert(SqrJobs.WrongMode.selector);
             jobs.claim(ids[i]);
             assertEq(uint8(_status(ids[i])), uint8(SqrJobs.Status.Open));
+            assertEq(uint8(jobs.getJob(ids[i]).job.mode), uint8(PICK));
         }
         _apply(human, ids[0]);
         vm.prank(poster);
         jobs.assign(ids[0], human);
         assertEq(jobs.getJob(ids[0]).job.worker, human);
+    }
+
+    function test_dropWithoutPickReopensToClaims() public {
+        uint256 id = _postHuman();
+        vm.prank(alice);
+        jobs.claim(id);
+        vm.warp(block.timestamp + 12 hours);
+        vm.prank(poster);
+        jobs.dropWorker(id, false);
+        assertEq(uint8(jobs.getJob(id).job.mode), uint8(OPEN));
+        vm.prank(bob);
+        jobs.claim(id);
+    }
+
+    /// Regression: a squatter who gives the job back and claims it again (atomically, e.g. from a
+    /// contract wallet, or by front-running the drop) is barred, so it cannot restart its grace.
+    function test_unclaimThenReclaimCannotResetGrace() public {
+        uint256 id = _postHuman(); // grace 12 hours
+        address squatter = makeAddr("squatter");
+        vm.prank(squatter);
+        jobs.claim(id);
+        vm.warp(block.timestamp + 12 hours - 1);
+        vm.startPrank(squatter);
+        jobs.unclaim(id);
+        vm.expectRevert(SqrJobs.Barred.selector);
+        jobs.claim(id);
+        vm.stopPrank();
+        assertEq(uint8(_status(id)), uint8(SqrJobs.Status.Open));
+    }
+
+    /// A loop of unclaim/claim over many wallets of one owner can hold an open job for at most
+    /// one grace period: the poster switches it to pick mode while it is held, so the next
+    /// hand-over lands on a pick-mode job nobody can claim, and the holder is dropped on time.
+    function test_walletRotationCannotHoldJobPastOneGrace() public {
+        uint256 id = _postHuman(); // 1 day left: grace 12 hours
+        uint64 start = uint64(block.timestamp);
+        vm.prank(address(0xA001));
+        jobs.claim(id);
+        // Rotation without the poster acting: each wallet works once only.
+        vm.warp(start + 11 hours);
+        vm.prank(address(0xA001));
+        jobs.unclaim(id);
+        vm.prank(address(0xA002));
+        jobs.claim(id);
+        // The poster switches to pick mode while the job is held.
+        vm.prank(poster);
+        jobs.switchToPick(id);
+        assertEq(uint8(_status(id)), uint8(SqrJobs.Status.Claimed));
+        // Handing over to a fresh wallet now fails: the job only takes applications.
+        vm.prank(address(0xA002));
+        jobs.unclaim(id);
+        vm.prank(address(0xA003));
+        vm.expectRevert(SqrJobs.WrongMode.selector);
+        jobs.claim(id);
+        assertEq(jobs.dropAvailableAt(id), 0);
+    }
+
+    function test_holderWhoNeverLetsGoIsDroppedAfterOneGrace() public {
+        uint256 id = _postHuman();
+        uint64 start = uint64(block.timestamp);
+        vm.prank(address(0xA001));
+        jobs.claim(id);
+        vm.prank(poster);
+        jobs.switchToPick(id);
+        vm.warp(start + 12 hours);
+        vm.prank(poster);
+        jobs.dropWorker(id, true);
+        vm.prank(address(0xA002));
+        vm.expectRevert(SqrJobs.WrongMode.selector);
+        jobs.claim(id);
     }
 
     /// In pick mode, any number of bot applications leave the job open for the poster to choose.
@@ -597,7 +652,7 @@ contract SqrJobsTest is Test {
         assertEq(jobs.dropAvailableAt(id), block.timestamp + 24 hours);
         vm.warp(block.timestamp + 24 hours);
         vm.prank(poster);
-        jobs.dropWorker(id);
+        jobs.dropWorker(id, false);
         assertEq(uint8(_status(id)), uint8(SqrJobs.Status.Open));
         assertEq(uint8(jobs.getJob(id).job.mode), uint8(PICK));
         vm.prank(poster);
@@ -667,10 +722,10 @@ contract SqrJobsTest is Test {
         vm.warp(t + 1 hours - 1);
         vm.prank(poster);
         vm.expectRevert(SqrJobs.TooEarly.selector);
-        jobs.dropWorker(shortJob);
+        jobs.dropWorker(shortJob, false);
         vm.warp(t + 1 hours);
         vm.prank(poster);
-        jobs.dropWorker(shortJob);
+        jobs.dropWorker(shortJob, false);
 
         // The grace restarts for each new worker.
         vm.prank(bob);
@@ -688,7 +743,7 @@ contract SqrJobsTest is Test {
         vm.warp(block.timestamp + 2 days);
         vm.prank(poster);
         vm.expectRevert(SqrJobs.WrongStatus.selector);
-        jobs.dropWorker(id);
+        jobs.dropWorker(id, false);
         vm.warp(block.timestamp + 3 days);
         jobs.release(id);
         assertEq(usdc.balanceOf(human), 1000e18 + REWARD);
@@ -698,16 +753,16 @@ contract SqrJobsTest is Test {
         uint256 id = _post();
         vm.prank(poster);
         vm.expectRevert(SqrJobs.WrongStatus.selector);
-        jobs.dropWorker(id);
+        jobs.dropWorker(id, false);
         vm.prank(alice);
         jobs.claim(id);
         vm.warp(block.timestamp + 12 hours);
         vm.prank(bob);
         vm.expectRevert(SqrJobs.NotPoster.selector);
-        jobs.dropWorker(id);
+        jobs.dropWorker(id, false);
         // Agent jobs work the same way.
         vm.prank(poster);
-        jobs.dropWorker(id);
+        jobs.dropWorker(id, false);
         vm.prank(alice);
         vm.expectRevert(SqrJobs.Barred.selector);
         jobs.claim(id);
@@ -715,14 +770,10 @@ contract SqrJobsTest is Test {
         jobs.claim(id);
     }
 
-    function test_unclaimClearsClaimTime() public {
-        uint256 id = _postHuman();
-        vm.prank(human);
-        jobs.claim(id);
-        vm.prank(human);
-        jobs.unclaim(id);
-        assertEq(jobs.getJob(id).job.claimedAt, 0);
-        assertFalse(jobs.barred(id, human));
+    function test_postJobForOwnHandleReverts() public {
+        vm.prank(poster);
+        vm.expectRevert(SqrJobs.BadWorker.selector);
+        jobs.postJobFor("spec", REWARD, uint64(block.timestamp + 1 days), "poster");
     }
 
     function test_postJobForWallet() public {
@@ -744,7 +795,9 @@ contract SqrJobsTest is Test {
         // Dropped, the hired wallet is barred and nobody else may claim: the poster cancels.
         vm.warp(block.timestamp + 12 hours);
         vm.startPrank(poster);
-        jobs.dropWorker(id);
+        vm.expectRevert(SqrJobs.WrongMode.selector);
+        jobs.dropWorker(id, true);
+        jobs.dropWorker(id, false);
         vm.expectRevert(SqrJobs.WrongMode.selector);
         jobs.switchToPick(id);
         jobs.cancel(id);
@@ -758,6 +811,8 @@ contract SqrJobsTest is Test {
         jobs.switchToPick(id);
         vm.prank(human);
         jobs.claim(id);
+        vm.prank(human);
+        jobs.submit(id, "done");
         vm.prank(poster);
         vm.expectRevert(SqrJobs.WrongStatus.selector);
         jobs.switchToPick(id);

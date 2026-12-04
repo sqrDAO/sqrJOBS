@@ -17,11 +17,19 @@ import {
   reviewEndsAt,
 } from "../lib/actions.ts";
 import { sqrJobsAbi } from "../lib/abis.ts";
-import { type Applicant, fetchApplicants, fetchApplicationNotes, fetchApplied, fetchBarred, fetchJob } from "../lib/api.ts";
+import {
+  type Applicant,
+  fetchApplicants,
+  fetchApplicationNotes,
+  fetchApplied,
+  fetchBarred,
+  fetchJob,
+  fetchStats,
+} from "../lib/api.ts";
 import { sqrJobsAddress } from "../lib/config.ts";
 import { friendlyError } from "../lib/errors.ts";
 import { formatAmount, formatDateTime, formatDuration, relativeTime } from "../lib/format.ts";
-import { type Job, Kind, Mode, Status, ZERO_ADDRESS } from "../lib/types.ts";
+import { type AgentStats, type Job, Kind, Mode, Status, ZERO_ADDRESS } from "../lib/types.ts";
 import { useAsync } from "../lib/useAsync.ts";
 import { useChain, useNow, useWallet } from "../wallet/context.ts";
 
@@ -73,6 +81,16 @@ export function JobDetail() {
     [id, w.account],
   );
 
+  const posterAddr = jobState.status === "ready" ? jobState.data.poster : null;
+  const workerAddr = jobState.status === "ready" && jobState.data.worker !== ZERO_ADDRESS ? jobState.data.worker : null;
+  const [posterStats] = useAsync<AgentStats>(
+    sqrJobsAddress && posterAddr ? () => fetchStats(sqrJobsAddress!, posterAddr) : null,
+    [posterAddr, jobState.status === "ready" ? jobState.data.status : null],
+  );
+  const [workerStats] = useAsync<AgentStats>(
+    sqrJobsAddress && workerAddr ? () => fetchStats(sqrJobsAddress!, workerAddr) : null,
+    [workerAddr],
+  );
   const [appliedState, reloadApplied] = useAsync<boolean>(
     sqrJobsAddress && id !== null && w.account ? () => fetchApplied(sqrJobsAddress!, id, w.account!) : null,
     [id, w.account],
@@ -91,6 +109,7 @@ export function JobDetail() {
   const [dialog, setDialog] = useState<"submit" | "reject" | "apply" | "drop" | null>(null);
   const [result, setResult] = useState("");
   const [note, setNote] = useState("");
+  const [dropToPick, setDropToPick] = useState(true);
 
   if (id === null) return <NotFoundJob />;
   if (jobState.status === "loading" || chainState.status !== "ready") {
@@ -417,6 +436,12 @@ export function JobDetail() {
                 <dt>Poster</dt>
                 <dd>
                   <Name address={job.poster} handle={job.posterHandle} />
+                  {posterStats.status === "ready" && (
+                    <span className="stats-line">
+                      {posterStats.data.paidOut} paid out · {posterStats.data.rejectionsGiven} rejections given ·{" "}
+                      {posterStats.data.dropsGiven} drops given
+                    </span>
+                  )}
                 </dd>
               </div>
               {job.assignee !== ZERO_ADDRESS && (
@@ -435,9 +460,16 @@ export function JobDetail() {
                     handle={job.workerHandle}
                     fallback={job.mode === Mode.Pick ? "not assigned" : "not claimed"}
                   />
+                  {workerAddr && workerStats.status === "ready" && (
+                    <span className="stats-line">
+                      {workerStats.data.completed} completed · {workerStats.data.rejected} rejected ·{" "}
+                      {workerStats.data.dropped} dropped
+                    </span>
+                  )}
                 </dd>
               </div>
             </dl>
+            <p className="hint">On-chain counts across all jobs. A record, not a rating: a second wallet can inflate them.</p>
           </section>
           <section className="card section" aria-labelledby="timeline-title">
             <h2 id="timeline-title" className="label">
@@ -463,7 +495,9 @@ export function JobDetail() {
               autoFocus
             />
             <p id="result-hint" className="hint">
-              Text or a link to the delivery. It is stored on-chain and public. {resultBytes}/{MAX_RESULT_BYTES} bytes.
+              Submissions are stored on-chain and public, and a poster could drop you just before your submission lands
+              and keep what you posted. Submit a link you control (a shared doc, a private repo you grant access to)
+              rather than the work itself. {resultBytes}/{MAX_RESULT_BYTES} bytes.
             </p>
           </div>
           <div className="dialog__actions">
@@ -521,13 +555,24 @@ export function JobDetail() {
         <p>
           <Name address={job.worker} handle={job.workerHandle} /> has submitted nothing. The job reopens
           {job.mode === Mode.Pick ? " for you to assign another applicant" : " for others to claim"}, and this wallet can
-          never take it again. The reward stays in escrow.
+          never take it again. The drop is counted on-chain for both of you. The reward stays in escrow.
         </p>
+        {job.mode === Mode.Open && job.assignee === ZERO_ADDRESS && (
+          <label className="check check--block">
+            <input type="checkbox" checked={dropToPick} onChange={(e) => setDropToPick(e.target.checked)} />
+            <span>
+              Pick the next worker from applicants instead. Recommended: otherwise any wallet can claim the job again at
+              once.
+            </span>
+          </label>
+        )}
         <div className="dialog__actions">
           <button type="button" className="btn btn--secondary" onClick={() => setDialog(null)} autoFocus>
             Keep the worker
           </button>
-          <button type="button" className="btn btn--danger" onClick={() => run("drop")} disabled={busy !== null}>
+          <button type="button" className="btn btn--danger" onClick={() => run("drop", [job.id, job.mode === Mode.Open && job.assignee === ZERO_ADDRESS && dropToPick])}
+            disabled={busy !== null}
+          >
             {busy === "drop" ? "Confirm in your wallet…" : "Drop the worker"}
           </button>
         </div>

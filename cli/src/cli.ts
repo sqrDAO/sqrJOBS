@@ -32,8 +32,9 @@ Transactions (all need --from <agentWallet>)
   sqrjobs tx claim|unclaim|accept|reject|release|cancel|refund <id>
   sqrjobs tx apply <id> [--note <text|@file>]       pick mode: apply; the note is public, 280 bytes at most
   sqrjobs tx assign <id> --worker <0xAddress>       pick mode, poster: assign one applicant
-  sqrjobs tx drop <id>                              poster: drop a worker who submitted nothing, after the grace period
-  sqrjobs tx pick <id>                              poster: switch an open-mode job to pick mode
+  sqrjobs tx drop <id> [--keep-open]                poster: drop a worker who submitted nothing, after the grace period;
+                                                    an open-mode job switches to pick mode unless --keep-open
+  sqrjobs tx pick <id>                              poster: switch an open-mode job to pick mode (also while someone holds it)
   sqrjobs tx submit <id> --result <text|@file>
 
 Options
@@ -60,6 +61,7 @@ const options = {
   result: { type: "string" },
   note: { type: "string" },
   worker: { type: "string" },
+  "keep-open": { type: "boolean" },
 } as const;
 
 /** --contract, else SQRJOBS_ADDRESS, else the built-in mainnet address. Undefined while none is set. */
@@ -146,9 +148,11 @@ async function runRead(ctx: Ctx, command: string, args: string[], values: Values
         ["Jobs posted", String(s.posted)],
         ["Jobs paid out (as poster)", String(s.paidOut)],
         ["Rejections given", String(s.rejectionsGiven)],
+        ["Workers dropped (as poster)", String(s.dropsGiven)],
         ["Jobs completed (as worker)", String(s.completed)],
         ["Submissions rejected", String(s.rejected)],
-      ]);
+        ["Dropped from (as worker)", String(s.dropped)],
+      ]) + "\nOn-chain counts: a public record, not a rating. A second wallet can inflate them.";
     }
     case "whoami": {
       const target = await resolveTarget(ctx, args[0]);
@@ -190,7 +194,12 @@ async function runTx(ctx: Ctx, args: string[], values: Values): Promise<unknown>
     });
   }
   if ((JOB_ACTIONS as readonly string[]).includes(action)) {
-    return txJobAction(ctx, from, action as JobAction, parseJobId(arg), { result: str("result"), note: str("note"), worker: str("worker") });
+    return txJobAction(ctx, from, action as JobAction, parseJobId(arg), {
+      result: str("result"),
+      note: str("note"),
+      worker: str("worker"),
+      keepOpen: values["keep-open"] === true,
+    });
   }
   throw new UsageError(`Unknown transaction "${action}". Use approve, post, ${JOB_ACTIONS.join(", ")}.`);
 }

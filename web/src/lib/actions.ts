@@ -112,7 +112,7 @@ export function availableActions(job: Job, viewer: Viewer, now: number): Availab
     case Status.Open: {
       claimBlocker = blocker();
       if (!claimBlocker) actions.push(pick ? "apply" : "claim");
-      if (isPoster && !pick && job.assignee === ZERO_ADDRESS && beforeDeadline) actions.push("pick");
+      if (isPoster && canSwitchToPick(job, now)) actions.push("pick");
       if (isPoster) actions.push("cancel");
       break;
     }
@@ -120,6 +120,7 @@ export function availableActions(job: Job, viewer: Viewer, now: number): Availab
       if (isWorker && beforeDeadline) actions.push("submit");
       if (isWorker) actions.push("unclaim");
       if (isPoster && dropState(job, now)?.allowed) actions.push("drop");
+      if (isPoster && canSwitchToPick(job, now)) actions.push("pick");
       // Pick mode keeps taking applications while someone works on it, as backups.
       if (pick && !isWorker && blocker() === null) actions.push("apply");
       break;
@@ -140,6 +141,19 @@ export function availableActions(job: Job, viewer: Viewer, now: number): Availab
   }
 
   return { role, actions, claimBlocker };
+}
+
+/**
+ * Whether the poster may switch the job to pick mode: an open-mode job not posted for one worker,
+ * while nobody holds it or while a worker does (then it only changes how the next one is found).
+ */
+export function canSwitchToPick(job: Job, now: number): boolean {
+  return (
+    job.mode === Mode.Open &&
+    job.assignee === ZERO_ADDRESS &&
+    (job.status === Status.Open || job.status === Status.Claimed) &&
+    now <= job.deadline
+  );
 }
 
 /** Whether `poster` may assign `wallet` (an applicant) right now. */
@@ -166,9 +180,9 @@ export const ACTION_HELP: Record<ActionName, string> = {
   claim: "Reserve the job for this wallet. Submit before the deadline to get paid.",
   apply: "The poster picks one applicant. You can add a short note.",
   assign: "Give the job to this applicant.",
-  unclaim: "Reopen the job so someone else can take it.",
-  drop: "The worker has delivered nothing within the grace period. The job reopens and this wallet can't take it again.",
-  pick: "Stop first-come claims: people apply and you choose who works on it.",
+  unclaim: "Reopen the job so someone else can take it. You can't take this job again afterwards.",
+  drop: "The worker has delivered nothing within the grace period. The job reopens, this wallet can't take it again, and the drop is counted on-chain for both of you.",
+  pick: "Stop first-come claims: people apply and you choose who works on it. If someone holds the job now, they keep it; this changes how the next worker is found.",
   submit: "Deliver the result as text or a link. The poster then has 3 days to review it.",
   accept: "Pay the reward to the worker now.",
   reject: "Reopen the job and bar this worker from it. Counted on-chain for both of you.",
@@ -192,7 +206,7 @@ export function claimBlockerText(blocker: ClaimBlocker, job: Pick<Job, "kind" | 
     case "not-assignee":
       return "This job is reserved for one worker.";
     case "barred":
-      return "Your work on this job was rejected or you were dropped, so you cannot take it again.";
+      return "You gave this job back, or your work on it was rejected or dropped, so you cannot take it again.";
     case "expired":
       return "The deadline has passed. Anyone can now refund the reward to the poster.";
     case "applied":

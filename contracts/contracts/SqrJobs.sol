@@ -23,9 +23,13 @@ interface IAgentID {
 /// posted for one worker directly: an agent by handle, or any wallet by address for a human job.
 ///
 /// A worker who has submitted nothing can be dropped by the poster after a grace period
-/// (see `dropAvailableAt`). The job then reopens and that wallet is barred from it.
+/// (see `dropAvailableAt`). The job then reopens and that wallet is barred from it. A worker
+/// who gives a job back is barred from it too, so nobody can restart their own grace period.
+/// Drops are counted on-chain for both sides, like rejections.
 /// @dev No owner, no admin, no fees, no upgrades. The token, the Agent ID registry and
-/// every rule are fixed at deployment.
+/// every rule are fixed at deployment. The token is trusted: if it blocks transfers (an
+/// upgradeable token with a pause or blacklist, like Binance-Peg USDC), payouts and refunds
+/// wait until it allows them again.
 contract SqrJobs is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -74,6 +78,8 @@ contract SqrJobs is ReentrancyGuard {
         uint32 rejectionsGiven;
         uint32 completed; // jobs this address was paid for as a worker
         uint32 rejected; // submissions of this address that were rejected
+        uint32 dropsGiven; // workers this address dropped as a poster
+        uint32 dropped; // jobs this address was dropped from as a worker
     }
 
     /// @notice How long a poster has to accept or reject a submission before anyone can release payment.
@@ -93,7 +99,7 @@ contract SqrJobs is ReentrancyGuard {
 
     Job[] private _jobs;
     mapping(address => Stats) public stats;
-    /// @notice A worker who was rejected or dropped may not work on the same job again.
+    /// @notice A worker who was rejected, dropped or gave the job back may not work on the same job again.
     mapping(uint256 => mapping(address => bool)) public barred;
     /// @notice Pick mode: whether a wallet applied for a job.
     mapping(uint256 => mapping(address => bool)) public applied;
@@ -113,7 +119,7 @@ contract SqrJobs is ReentrancyGuard {
     /// @notice The note is only in this event, not in storage.
     event Applied(uint256 indexed id, address indexed applicant, string note);
     event WorkerAssigned(uint256 indexed id, address indexed worker);
-    event WorkerDropped(uint256 indexed id, address indexed worker);
+    event WorkerDropped(uint256 indexed id, address indexed worker, bool toPick);
     event ModeChanged(uint256 indexed id, Mode mode);
     event WorkSubmitted(uint256 indexed id, address indexed worker);
     event WorkRejected(uint256 indexed id, address indexed worker);
@@ -172,6 +178,7 @@ contract SqrJobs is ReentrancyGuard {
     {
         address assignee = agentId.ownerOfHandle(handle);
         if (assignee == address(0)) revert UnknownHandle();
+        if (assignee == msg.sender) revert BadWorker();
         return _post(spec, reward, deadline, assignee, Kind.Agent, Mode.Open);
     }
 
@@ -234,12 +241,18 @@ contract SqrJobs is ReentrancyGuard {
         token.safeTransfer(job.poster, job.reward);
     }
 
-    /// @notice Switch an open-mode job nobody is working on to pick mode, so the poster chooses
-    /// the next worker from applicants. Not for jobs posted for one worker.
+    /// @notice Switch an open-mode job to pick mode, so the poster chooses the next worker from
+    /// applicants. Allowed while a worker holds the job too: it then only changes how the next
+    /// worker is found, and stops a worker from handing the job to another wallet of theirs by
+    /// giving it back. Not for jobs posted for one worker.
     function switchToPick(uint256 id) external {
         Job storage job = _job(id);
         if (msg.sender != job.poster) revert NotPoster();
-        if (job.status != Status.Open) revert WrongStatus();
+        if (job.status != Status.Open && job.status != Status.Claimed) revert WrongStatus();
+        _toPick(id, job);
+    }
+
+    function _toPick(uint256 id, Job storage job) private {
         if (job.mode != Mode.Open || job.assignee != address(0)) revert WrongMode();
         job.mode = Mode.Pick;
         emit ModeChanged(id, Mode.Pick);
@@ -288,27 +301,34 @@ contract SqrJobs is ReentrancyGuard {
         emit WorkerAssigned(id, worker);
     }
 
-    /// @notice Give a claimed or assigned job back so someone else can take it.
+    /// @notice Give a claimed or assigned job back so someone else can take it. The wallet may
+    /// not take this job again, so giving it back can't restart a grace period.
     function unclaim(uint256 id) external {
         Job storage job = _job(id);
         if (job.status != Status.Claimed) revert WrongStatus();
         if (msg.sender != job.worker) revert NotWorker();
+        barred[id][msg.sender] = true;
         _clearWorker(job);
         emit JobUnclaimed(id, msg.sender);
     }
 
     /// @notice The poster removes a worker who has submitted nothing, once `dropAvailableAt` has
-    /// passed. The job reopens (to claims in open mode, to the applicants in pick mode) and the
-    /// dropped wallet is barred from it. A worker whose result is in review cannot be dropped.
-    function dropWorker(uint256 id) external {
+    /// passed. The dropped wallet is barred from the job, and the drop is counted for both sides.
+    /// The job reopens: to the applicants in pick mode; in open mode, to claims, or with `toPick`
+    /// switched to pick mode in the same call, so no other wallet can claim it in between.
+    /// A worker whose result is in review cannot be dropped.
+    function dropWorker(uint256 id, bool toPick) external {
         Job storage job = _job(id);
         if (msg.sender != job.poster) revert NotPoster();
         if (job.status != Status.Claimed) revert WrongStatus();
         if (block.timestamp < _dropAt(job)) revert TooEarly();
         address worker = job.worker;
         barred[id][worker] = true;
+        stats[worker].dropped++;
+        stats[msg.sender].dropsGiven++;
         _clearWorker(job);
-        emit WorkerDropped(id, worker);
+        if (toPick && job.mode == Mode.Open) _toPick(id, job);
+        emit WorkerDropped(id, worker, toPick);
     }
 
     function _checkEligible(uint256 id, Job storage job, address who) private view {

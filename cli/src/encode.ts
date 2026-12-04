@@ -86,9 +86,14 @@ export function encodePost(spec: string, reward: bigint, deadline: bigint, opts:
   return encodeFunctionData({ abi: sqrJobsAbi, functionName: "postJob", args: [spec, reward, deadline, kind, mode] });
 }
 
-/** The extra argument: the result for submit, the note for apply (may be empty), the worker for assign. */
-export function encodeJobAction(action: JobAction, id: bigint, extra?: string): Hex {
+/**
+ * The extra argument: the result for submit, the note for apply (may be empty), the worker for assign.
+ * `toPick` (drop only): switch the job to pick mode in the same call.
+ */
+export function encodeJobAction(action: JobAction, id: bigint, extra?: string, toPick = false): Hex {
   switch (action) {
+    case "drop":
+      return encodeFunctionData({ abi: sqrJobsAbi, functionName: "dropWorker", args: [id, toPick] });
     case "submit":
       if (extra === undefined) throw new Error("submit needs a result");
       return encodeFunctionData({ abi: sqrJobsAbi, functionName: "submit", args: [id, extra] });

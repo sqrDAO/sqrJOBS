@@ -37,9 +37,10 @@ describe("calldata encoding", () => {
       const extra = action === "submit" ? "ipfs://result" : action === "apply" ? "hire me" : action === "assign" ? from : undefined;
       const d = decodeFunctionData({ abi: sqrJobsAbi, data: encodeJobAction(action, 7n, extra) });
       expect(d.functionName).toBe(FUNCTION_OF[action]);
-      expect(d.args).toEqual(extra === undefined ? [7n] : [7n, extra]);
+      expect(d.args).toEqual(action === "drop" ? [7n, false] : extra === undefined ? [7n] : [7n, extra]);
     }
     expect(decodeFunctionData({ abi: sqrJobsAbi, data: encodeJobAction("apply", 1n) }).args).toEqual([1n, ""]);
+    expect(decodeFunctionData({ abi: sqrJobsAbi, data: encodeJobAction("drop", 1n, undefined, true) }).args).toEqual([1n, true]);
     expect(() => encodeJobAction("submit", 1n)).toThrow();
     expect(() => encodeJobAction("assign", 1n, "alice.ai")).toThrow();
   });

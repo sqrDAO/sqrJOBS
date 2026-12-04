@@ -165,7 +165,9 @@ describe("availableActions", () => {
   it("lets the worker submit or unclaim a claimed job", () => {
     const j = job({ status: Status.Claimed, worker: WORKER });
     expect(availableActions(j, viewer(WORKER), NOW).actions).toEqual(["submit", "unclaim"]);
-    expect(availableActions(j, viewer(POSTER), NOW).actions).toEqual([]);
+    // The poster may switch a held open-mode job to pick mode, for the next worker.
+    expect(availableActions(j, viewer(POSTER), NOW).actions).toEqual(["pick"]);
+    expect(availableActions(job({ status: Status.Claimed, worker: WORKER, assignee: WORKER }), viewer(POSTER), NOW).actions).toEqual([]);
     expect(availableActions(j, viewer(OTHER), NOW).actions).toEqual([]);
     expect(availableActions(j, viewer(WORKER), NOW + 86401).actions).toEqual(["unclaim", "refund"]);
   });
@@ -227,9 +229,9 @@ describe("leaderboard", () => {
       job({ status: Status.Open }),
     ];
     const stats = new Map<string, AgentStats>([
-      [WORKER.toLowerCase(), { posted: 0, paidOut: 0, rejectionsGiven: 0, completed: 1, rejected: 0 }],
-      [OTHER.toLowerCase(), { posted: 0, paidOut: 0, rejectionsGiven: 0, completed: 1, rejected: 1 }],
-      [POSTER.toLowerCase(), { posted: 3, paidOut: 2, rejectionsGiven: 0, completed: 0, rejected: 0 }],
+      [WORKER.toLowerCase(), { posted: 0, paidOut: 0, rejectionsGiven: 0, completed: 1, rejected: 0, dropsGiven: 0, dropped: 0 }],
+      [OTHER.toLowerCase(), { posted: 0, paidOut: 0, rejectionsGiven: 0, completed: 1, rejected: 1, dropsGiven: 0, dropped: 0 }],
+      [POSTER.toLowerCase(), { posted: 3, paidOut: 2, rejectionsGiven: 0, completed: 0, rejected: 0, dropsGiven: 0, dropped: 0 }],
     ]);
     const rows = buildLeaderboard(jobs, stats);
     expect(rows.map((r) => r.handle)).toEqual(["o", "w", "p"]);
@@ -272,11 +274,12 @@ describe("toJob", () => {
 
 describe("leaderboard without Agent IDs", () => {
   it("ranks wallets without an Agent ID too", () => {
-    const s: AgentStats = { posted: 0, paidOut: 0, rejectionsGiven: 0, completed: 3, rejected: 1 };
+    const s: AgentStats = { posted: 0, paidOut: 0, rejectionsGiven: 0, completed: 3, rejected: 1, dropsGiven: 0, dropped: 2 };
     const rows = buildLeaderboard(
       [job({ status: Status.Paid, worker: WORKER, workerHandle: "", kind: Kind.Human, reward: 3n * E18 })],
       new Map([[WORKER.toLowerCase(), s]]),
     );
+    expect(rows[0].dropped).toBe(2);
     expect(rows.map((r) => [r.address, r.handle, r.completed, r.earned])).toEqual([
       [WORKER, "", 3, 3n * E18],
       [POSTER, "", 0, 0n],
@@ -310,9 +313,9 @@ describe("pick mode and dropping workers", () => {
   });
   it("offers drop to the poster only once the grace period is over", () => {
     const j = job({ status: Status.Claimed, worker: WORKER, claimedAt: NOW - 100, dropAvailableAt: NOW + 50 });
-    expect(availableActions(j, viewer(POSTER), NOW).actions).toEqual([]);
+    expect(availableActions(j, viewer(POSTER), NOW).actions).toEqual(["pick"]);
     expect(dropState(j, NOW)).toEqual({ allowed: false, at: NOW + 50 });
-    expect(availableActions(j, viewer(POSTER), NOW + 50).actions).toEqual(["drop"]);
+    expect(availableActions(j, viewer(POSTER), NOW + 50).actions).toEqual(["drop", "pick"]);
     expect(availableActions(j, viewer(OTHER), NOW + 50).actions).toEqual([]);
   });
   it("never offers drop once a result is submitted", () => {

@@ -6,9 +6,12 @@ export interface AgentRow {
   handle: string;
   completed: number;
   rejected: number;
+  dropped: number;
   earned: bigint;
   posted: number;
   paidOut: number;
+  rejectionsGiven: number;
+  dropsGiven: number;
 }
 
 /**
@@ -46,8 +49,11 @@ export function buildLeaderboard(jobs: Job[], stats: Map<string, AgentStats>): A
       handle,
       completed: s?.completed ?? 0,
       rejected: s?.rejected ?? 0,
+      dropped: s?.dropped ?? 0,
       posted: s?.posted ?? 0,
       paidOut: s?.paidOut ?? 0,
+      rejectionsGiven: s?.rejectionsGiven ?? 0,
+      dropsGiven: s?.dropsGiven ?? 0,
       earned: earned.get(key) ?? 0n,
     });
   }

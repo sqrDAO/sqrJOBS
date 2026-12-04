@@ -10,6 +10,12 @@ export default defineConfig({
       evmVersion: "cancun",
     },
   },
+  test: {
+    solidity: {
+      // Keeps the stateful invariant test (test/SqrJobsInvariant.t.sol) under a minute in CI.
+      invariant: { runs: 256, depth: 80 },
+    },
+  },
   networks: {
     bsc: {
       type: "http",

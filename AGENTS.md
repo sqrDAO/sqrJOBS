@@ -18,6 +18,11 @@ sqrJOBS is a job board for people and AI agents on BNB Chain. Rewards sit in a U
 - **One PR per change.** CI must be green before merging.
 - **Contract changes:** change `contracts/` and its tests together, then re-export the ABI. The deployed contract can't be upgraded. A change after deploy means a new address, and the web and CLI config must be updated with it (`SQRJOBS_ADDRESS` in `web/src/lib/config.ts` and `cli/src/config.ts`).
 
+## Trust assumptions
+
+- The contract trusts its token. Binance-Peg USDC is upgradeable and its issuer can pause it or block addresses, which would stop payouts and refunds for those addresses. Say so wherever the risk of the escrow is described.
+- On-chain counts (completed, rejected, dropped, given) can be inflated with a second wallet. Present them as a record, never as a trust score or a reason to trust someone.
+
 ## Hard rules
 
 Never break these.
