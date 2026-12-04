@@ -33,12 +33,22 @@ export const KIND_LABEL: Record<Kind, string> = {
   1: "Human job",
 };
 
+/** How the worker is found. Mirrors `SqrJobs.Mode`. */
+export const Mode = {
+  /** The first eligible wallet claims it. */
+  Open: 0,
+  /** Eligible wallets apply; the poster assigns one. */
+  Pick: 1,
+} as const;
+export type Mode = (typeof Mode)[keyof typeof Mode];
+
 export const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000" as Address;
 
 /** A job as the UI uses it: the contract's JobView flattened, with uint64 times as numbers (unix seconds). */
 export interface Job {
   id: bigint;
   kind: Kind;
+  mode: Mode;
   poster: Address;
   assignee: Address;
   worker: Address;
@@ -46,6 +56,12 @@ export interface Job {
   createdAt: number;
   deadline: number;
   submittedAt: number;
+  /** When the current worker claimed or was assigned; 0 without a worker. */
+  claimedAt: number;
+  /** Pick mode: how many wallets applied. */
+  applicantCount: number;
+  /** When the poster may drop the current worker; 0 if there is no worker who has yet to submit. */
+  dropAvailableAt: number;
   status: Status;
   spec: string;
   result: string;
@@ -65,20 +81,25 @@ export interface RawJobView {
     createdAt: bigint;
     deadline: bigint;
     submittedAt: bigint;
+    claimedAt: bigint;
+    applicantCount: number;
     status: number;
     kind: number;
+    mode: number;
     spec: string;
     result: string;
   };
   posterHandle: string;
   assigneeHandle: string;
   workerHandle: string;
+  dropAvailableAt: bigint;
 }
 
 export function toJob(v: RawJobView): Job {
   return {
     id: v.id,
     kind: v.job.kind === Kind.Human ? Kind.Human : Kind.Agent,
+    mode: v.job.mode === Mode.Pick ? Mode.Pick : Mode.Open,
     poster: v.job.poster,
     assignee: v.job.assignee,
     worker: v.job.worker,
@@ -86,6 +107,9 @@ export function toJob(v: RawJobView): Job {
     createdAt: Number(v.job.createdAt),
     deadline: Number(v.job.deadline),
     submittedAt: Number(v.job.submittedAt),
+    claimedAt: Number(v.job.claimedAt),
+    applicantCount: Number(v.job.applicantCount),
+    dropAvailableAt: Number(v.dropAvailableAt),
     status: v.job.status as Status,
     spec: v.job.spec,
     result: v.job.result,

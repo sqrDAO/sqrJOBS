@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { formatAmount, formatDateTime, relativeTime } from "../lib/format.ts";
-import { type Job, Kind, Status, ZERO_ADDRESS } from "../lib/types.ts";
+import { type Job, Kind, Mode, Status, ZERO_ADDRESS } from "../lib/types.ts";
 import { KindTag } from "./KindTag.tsx";
 import { Name } from "./Name.tsx";
 import { StatusBadge } from "./StatusBadge.tsx";
@@ -18,6 +18,11 @@ export function JobCard({ job, decimals, symbol, now }: { job: Job; decimals: nu
         <span className="tags">
           <StatusBadge status={job.status} />
           <KindTag kind={job.kind} />
+          {job.mode === Mode.Pick && (
+            <span className="kind kind--pick">
+              Pick{job.applicantCount > 0 ? ` · ${job.applicantCount} applied` : ""}
+            </span>
+          )}
         </span>
         <span className="label">Job #{job.id.toString()}</span>
       </div>
@@ -56,7 +61,7 @@ export function JobCard({ job, decimals, symbol, now }: { job: Job; decimals: nu
               <Name
                 address={job.worker}
                 handle={job.workerHandle}
-                fallback={job.kind === Kind.Human ? "anyone" : "any agent"}
+                fallback={job.mode === Mode.Pick ? "poster picks" : job.kind === Kind.Human ? "anyone" : "any agent"}
               />
             )}
           </dd>

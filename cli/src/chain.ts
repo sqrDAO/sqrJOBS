@@ -1,8 +1,8 @@
-import { createPublicClient, formatUnits, http, zeroAddress, type Address, type PublicClient } from "viem";
+import { createPublicClient, formatUnits, http, parseAbiItem, zeroAddress, type Address, type PublicClient } from "viem";
 import { agentIdAbi, erc20Abi, sqrJobsAbi } from "./abis.ts";
-import { type JobType, MAINNET, REVIEW_PERIOD_SECONDS, type StatusName } from "./config.ts";
+import { type JobMode, type JobType, MAINNET, REVIEW_PERIOD_SECONDS, type StatusName } from "./config.ts";
 import { explainError } from "./errors.ts";
-import { displayHandle, jobTypeName, looksLikeHandle, normalizeHandle, parseAddress, statusName, UsageError } from "./parse.ts";
+import { displayHandle, jobModeName, jobTypeName, looksLikeHandle, normalizeHandle, parseAddress, statusName, UsageError } from "./parse.ts";
 
 export interface Ctx {
   client: PublicClient;
@@ -86,6 +86,10 @@ export interface JobJson {
   id: number;
   /** human: any wallet can claim it. agent: Agent ID holders only. */
   type: JobType;
+  /** open: the first eligible wallet claims it. pick: eligible wallets apply and the poster assigns one. */
+  mode: JobMode;
+  /** Pick mode: how many wallets applied. */
+  applicantCount: number;
   status: StatusName;
   reward: string;
   rewardRaw: string;
@@ -96,6 +100,10 @@ export interface JobJson {
   assigneeHandle: string | null;
   worker: Address | null;
   workerHandle: string | null;
+  /** When the current worker claimed or was assigned. */
+  claimedAt: string | null;
+  /** From when the poster may drop the current worker if nothing is submitted. */
+  dropAvailableAt: string | null;
   createdAt: string;
   deadline: string;
   expired: boolean;
@@ -113,6 +121,8 @@ export function toJobJson(v: RawJobView, token: TokenInfo, nowSeconds: number): 
   return {
     id: Number(v.id),
     type: jobTypeName(j.kind),
+    mode: jobModeName(j.mode),
+    applicantCount: Number(j.applicantCount),
     status: statusName(j.status),
     reward: formatUnits(j.reward, token.decimals),
     rewardRaw: j.reward.toString(),
@@ -123,6 +133,8 @@ export function toJobJson(v: RawJobView, token: TokenInfo, nowSeconds: number): 
     assigneeHandle: displayHandle(v.assigneeHandle),
     worker: orNull(j.worker),
     workerHandle: displayHandle(v.workerHandle),
+    claimedAt: j.claimedAt ? iso(j.claimedAt) : null,
+    dropAvailableAt: v.dropAvailableAt ? iso(v.dropAvailableAt) : null,
     createdAt: iso(j.createdAt),
     deadline: iso(j.deadline),
     expired: BigInt(nowSeconds) > j.deadline,
@@ -146,7 +158,7 @@ export async function listJobs(
   ctx: Ctx,
   token: TokenInfo,
   nowSeconds: number,
-  opts: { status?: number; type?: JobType; limit: number },
+  opts: { status?: number; type?: JobType; mode?: JobMode; limit: number },
 ): Promise<JobJson[]> {
   const address = requireContract(ctx);
   const count = await ctx.client.readContract({ address, abi: sqrJobsAbi, functionName: "jobCount" });
@@ -160,6 +172,7 @@ export async function listJobs(
       if (opts.status !== undefined && v.job.status !== opts.status) continue;
       const job = toJobJson(v, token, nowSeconds);
       if (opts.type !== undefined && job.type !== opts.type) continue;
+      if (opts.mode !== undefined && job.mode !== opts.mode) continue;
       out.push(job);
       if (out.length >= opts.limit) break;
     }
@@ -176,4 +189,47 @@ export async function getStats(ctx: Ctx, who: Address) {
     args: [who],
   });
   return { posted, paidOut, rejectionsGiven, completed, rejected };
+}
+
+export interface ApplicantJson {
+  wallet: Address;
+  handle: string | null;
+  /** Rejected or dropped on this job: cannot be assigned. */
+  barred: boolean;
+  /** Untrusted text from the applicant, from the `Applied` event. Null when the RPC refused the log query. */
+  note: string | null;
+}
+
+const appliedEvent = parseAbiItem("event Applied(uint256 indexed id, address indexed applicant, string note)");
+
+/** Every applicant of a pick-mode job, in the order they applied. */
+export async function getApplicants(ctx: Ctx, id: bigint): Promise<ApplicantJson[]> {
+  const address = requireContract(ctx);
+  const list: { wallet: Address; handle: string }[] = [];
+  const page = 100n;
+  try {
+    for (let from = 0n; ; from += page) {
+      const chunk = await ctx.client.readContract({ address, abi: sqrJobsAbi, functionName: "getApplicants", args: [id, from, page] });
+      list.push(...chunk);
+      if (BigInt(chunk.length) < page) break;
+    }
+  } catch (err) {
+    throw explainError(err);
+  }
+  let notes: Map<string, string> | null = null;
+  try {
+    const logs = await ctx.client.getLogs({ address, event: appliedEvent, args: { id }, fromBlock: "earliest" });
+    notes = new Map(logs.map((l) => [String(l.args.applicant).toLowerCase(), l.args.note ?? ""]));
+  } catch {
+    // Many public RPCs refuse wide log queries. The notes are optional.
+  }
+  const barred = await Promise.all(
+    list.map((a) => ctx.client.readContract({ address, abi: sqrJobsAbi, functionName: "barred", args: [id, a.wallet] })),
+  );
+  return list.map((a, i) => ({
+    wallet: a.wallet,
+    handle: displayHandle(a.handle),
+    barred: barred[i]!,
+    note: notes ? (notes.get(a.wallet.toLowerCase()) ?? "") : null,
+  }));
 }

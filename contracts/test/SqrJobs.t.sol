@@ -120,7 +120,7 @@ contract SqrJobsTest is Test {
         assertEq(uint8(_kind(id)), uint8(SqrJobs.Kind.Agent));
     }
 
-    function test_postHumanJobLocksRewardAndIsHuman() public {
+    function test_postHumanKindLocksRewardAndIsHuman() public {
         uint256 id = _postHuman();
         assertEq(uint8(_kind(id)), uint8(SqrJobs.Kind.Human));
         assertEq(usdc.balanceOf(address(jobs)), REWARD);

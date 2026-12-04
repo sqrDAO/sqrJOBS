@@ -26,7 +26,7 @@ export const rpc = rpcUrl;
  * The SqrJobs contract on BNB Chain. Empty until it is deployed (`npm run deploy:bsc` in contracts/);
  * paste the address here. VITE_SQRJOBS_ADDRESS overrides it.
  */
-export const SQRJOBS_ADDRESS: string = "0xED42DeCf347249C471b6d6c2536D1101b63E1A74";
+export const SQRJOBS_ADDRESS: string = "";
 
 const rawAddress = (env.VITE_SQRJOBS_ADDRESS || (chainKey === "bsc" ? SQRJOBS_ADDRESS : "")).trim();
 

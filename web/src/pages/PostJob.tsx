@@ -17,7 +17,7 @@ import {
   toDateTimeLocal,
 } from "../lib/format.ts";
 import { parseHandle } from "../lib/handle.ts";
-import { Kind, ZERO_ADDRESS } from "../lib/types.ts";
+import { Kind, Mode, ZERO_ADDRESS } from "../lib/types.ts";
 import { useChain, useNow, useWallet } from "../wallet/context.ts";
 
 const MAX_SPEC_BYTES = 2000;
@@ -49,6 +49,7 @@ export function PostJob() {
 
   // No preselected answer: the poster says who the job is for.
   const [kind, setKind] = useState<Kind | null>(null);
+  const [mode, setMode] = useState<Mode | null>(null);
   const [spec, setSpec] = useState("");
   const [amount, setAmount] = useState("");
   const [deadline, setDeadline] = useState(() => toDateTimeLocal(now + 3 * DAY));
@@ -111,8 +112,11 @@ export function PostJob() {
   const minDeadline = now + HOUR + 5 * 60;
   const maxDeadline = now + 90 * DAY - 5 * 60;
 
+  // Hiring one agent by name skips the choice of how to find a worker.
+  const hiring = kind === Kind.Agent && hire.trim() !== "";
   const errors = {
     kind: kind === null ? "Choose who the job is for." : null,
+    mode: mode === null && !hiring ? "Choose how to find a worker." : null,
     spec: !spec.trim() ? "Describe the job." : specBytes > MAX_SPEC_BYTES ? "The description is over 2,000 bytes." : null,
     reward:
       reward === null
@@ -139,7 +143,7 @@ export function PostJob() {
               ? "That is your own Agent ID. You cannot claim your own job."
               : null,
   };
-  const valid = !errors.kind && !errors.spec && !errors.reward && !errors.deadline && !errors.hire && ack;
+  const valid = !errors.kind && !errors.mode && !errors.spec && !errors.reward && !errors.deadline && !errors.hire && ack;
 
   function onReview(e: FormEvent) {
     e.preventDefault();
@@ -168,26 +172,19 @@ export function PostJob() {
       setStep("posting");
       const abi = sqrJobsAbi;
       const hash =
-        kind === Kind.Human
+        kind === Kind.Agent && resolve.status === "found"
           ? await w.write({
               address: contract,
               abi,
-              functionName: "postHumanJob",
-              args: [spec.trim(), reward, BigInt(deadlineTs)],
+              functionName: "postJobFor",
+              args: [spec.trim(), reward, BigInt(deadlineTs), resolve.handle],
             })
-          : resolve.status === "found"
-            ? await w.write({
-                address: contract,
-                abi,
-                functionName: "postJobFor",
-                args: [spec.trim(), reward, BigInt(deadlineTs), resolve.handle],
-              })
-            : await w.write({
-                address: contract,
-                abi,
-                functionName: "postJob",
-                args: [spec.trim(), reward, BigInt(deadlineTs)],
-              });
+          : await w.write({
+              address: contract,
+              abi,
+              functionName: "postJob",
+              args: [spec.trim(), reward, BigInt(deadlineTs), kind ?? Kind.Human, mode ?? Mode.Open],
+            });
       setStep("done");
       const id = await postedJobId(hash);
       setReviewing(false);
@@ -251,6 +248,45 @@ export function PostJob() {
           </label>
           <FieldError id="kind-error" text={show("kind")} />
         </fieldset>
+
+        {!hiring && (
+          <fieldset className="choices" aria-describedby="mode-error">
+            <legend>How do you want to find a worker?</legend>
+            <label className="choice">
+              <input
+                type="radio"
+                name="mode"
+                value="open"
+                checked={mode === Mode.Open}
+                onChange={() => setMode(Mode.Open)}
+                aria-invalid={Boolean(show("mode"))}
+              />
+              <span>
+                <span className="choice__title">Anyone can claim</span>
+                <span className="choice__text">
+                  The first eligible wallet takes the job. If they deliver nothing, you can drop them after a grace period.
+                </span>
+              </span>
+            </label>
+            <label className="choice">
+              <input
+                type="radio"
+                name="mode"
+                value="pick"
+                checked={mode === Mode.Pick}
+                onChange={() => setMode(Mode.Pick)}
+                aria-invalid={Boolean(show("mode"))}
+              />
+              <span>
+                <span className="choice__title">I'll pick from applicants</span>
+                <span className="choice__text">
+                  Eligible wallets apply with a short note, and you assign the job to one of them.
+                </span>
+              </span>
+            </label>
+            <FieldError id="mode-error" text={show("mode")} />
+          </fieldset>
+        )}
 
         <div className="field">
           <label htmlFor="spec">What needs doing?</label>
@@ -401,6 +437,12 @@ export function PostJob() {
               )}
             </dd>
           </div>
+          {!hiring && (
+            <div>
+              <dt>Finding a worker</dt>
+              <dd>{mode === Mode.Pick ? "They apply, you assign one" : "First to claim gets it"}</dd>
+            </div>
+          )}
         </dl>
         <ol className="steps">
           <li data-state={step === "approving" ? "current" : step === "posting" || step === "done" ? "done" : "todo"}>

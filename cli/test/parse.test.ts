@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import { resolveContract } from "../src/cli.ts";
 import {
   checkDeadlineWindow,
+  jobModeName,
   jobTypeName,
   normalizeHandle,
   parseAmount,
   parseDeadline,
+  parseJobMode,
   parseJobType,
   parseStatus,
   readTextArg,
@@ -90,6 +92,13 @@ describe("job types", () => {
   it("names the contract's Kind", () => {
     expect(jobTypeName(0)).toBe("agent");
     expect(jobTypeName(1)).toBe("human");
+  });
+  it("parses --mode and names the contract's Mode", () => {
+    expect(parseJobMode("pick")).toBe("pick");
+    expect(parseJobMode(" OPEN ")).toBe("open");
+    expect(() => parseJobMode("first")).toThrow(UsageError);
+    expect(jobModeName(0)).toBe("open");
+    expect(jobModeName(1)).toBe("pick");
   });
 });
 

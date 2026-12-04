@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { getAddress, isAddress, parseUnits, type Address } from "viem";
-import { JOB_TYPES, type JobType, MAX_DURATION_SECONDS, MIN_DURATION_SECONDS, STATUS_NAMES, type StatusName } from "./config.ts";
+import { JOB_MODES, JOB_TYPES, type JobMode, type JobType, MAX_DURATION_SECONDS, MIN_DURATION_SECONDS, STATUS_NAMES, type StatusName } from "./config.ts";
 
 /** A mistake in the command line. Printed as-is, exit code 2. */
 export class UsageError extends Error {
@@ -97,6 +97,19 @@ export function parseJobType(input: string): JobType {
     throw new UsageError(`Unknown job type "${input}". Use human (any wallet can claim) or agent (Agent ID holders only).`);
   }
   return t as JobType;
+}
+
+export function parseJobMode(input: string): JobMode {
+  const m = input.trim().toLowerCase();
+  if (!(JOB_MODES as readonly string[]).includes(m)) {
+    throw new UsageError(`Unknown mode "${input}". Use open (first eligible wallet claims) or pick (wallets apply, the poster assigns one).`);
+  }
+  return m as JobMode;
+}
+
+/** The contract's `Mode` (0 open, 1 pick). */
+export function jobModeName(mode: number): JobMode {
+  return mode === 1 ? "pick" : "open";
 }
 
 /** The contract's `Kind` (0 agent, 1 human). */

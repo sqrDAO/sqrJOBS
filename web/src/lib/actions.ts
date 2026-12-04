@@ -1,9 +1,37 @@
 import type { Address } from "viem";
-import { type Job, Kind, Status, ZERO_ADDRESS } from "./types.ts";
+import { type Job, Kind, Mode, Status, ZERO_ADDRESS } from "./types.ts";
 
 export const REVIEW_PERIOD = 3 * 24 * 60 * 60;
 
-export type ActionName = "claim" | "unclaim" | "submit" | "accept" | "reject" | "release" | "cancel" | "refund";
+export type ActionName =
+  | "claim"
+  | "apply"
+  | "assign"
+  | "unclaim"
+  | "drop"
+  | "pick"
+  | "submit"
+  | "accept"
+  | "reject"
+  | "release"
+  | "cancel"
+  | "refund";
+
+/** The contract function behind each action. */
+export const FUNCTION_OF: Record<ActionName, string> = {
+  claim: "claim",
+  apply: "applyForJob",
+  assign: "assign",
+  unclaim: "unclaim",
+  drop: "dropWorker",
+  pick: "switchToPick",
+  submit: "submit",
+  accept: "accept",
+  reject: "reject",
+  release: "release",
+  cancel: "cancel",
+  refund: "refund",
+};
 
 export type Role = "poster" | "worker" | "assignee" | "agent" | "visitor" | "disconnected";
 
@@ -11,19 +39,28 @@ export interface Viewer {
   account: Address | null;
   /** Whether the connected address holds an Agent ID (registry `balanceOf > 0`). */
   isAgent: boolean;
-  /** Whether the connected address was rejected on this job and may not claim it again. */
+  /** Whether the connected address was rejected or dropped on this job and may not take it again. */
   barred: boolean;
+  /** Pick mode: whether the connected address already applied. */
+  applied: boolean;
 }
 
 export interface Availability {
   role: Role;
-  /** Actions the viewer can send right now, in display order. */
+  /** Actions the viewer can send right now, in display order. Assigning happens from the applicant list. */
   actions: ActionName[];
-  /** Why the viewer cannot claim an open job, when that is the interesting fact. */
+  /** Why the viewer cannot claim or apply for an open job, when that is the interesting fact. */
   claimBlocker: ClaimBlocker | null;
 }
 
-export type ClaimBlocker = "connect" | "no-agent-id" | "is-poster" | "not-assignee" | "barred" | "expired";
+export type ClaimBlocker =
+  | "connect"
+  | "no-agent-id"
+  | "is-poster"
+  | "not-assignee"
+  | "barred"
+  | "expired"
+  | "applied";
 
 const same = (a: Address | null, b: Address) => a !== null && a.toLowerCase() === b.toLowerCase();
 
@@ -39,6 +76,12 @@ export function roleOf(job: Job, viewer: Viewer): Role {
   return viewer.isAgent ? "agent" : "visitor";
 }
 
+/** Whether the poster may drop the current worker at `now`, and from when. */
+export function dropState(job: Job, now: number): { allowed: boolean; at: number } | null {
+  if (job.status !== Status.Claimed || job.dropAvailableAt === 0) return null;
+  return { allowed: now >= job.dropAvailableAt, at: job.dropAvailableAt };
+}
+
 /**
  * Which contract calls the viewer may make on `job` at time `now` (unix seconds, chain time).
  * Mirrors the `require`s in SqrJobs.sol so the UI never offers a call that would revert.
@@ -51,22 +94,34 @@ export function availableActions(job: Job, viewer: Viewer, now: number): Availab
   const isPoster = role === "poster";
   const isWorker = role === "worker";
   const beforeDeadline = now <= job.deadline;
+  const pick = job.mode === Mode.Pick;
+
+  // Who may claim (open mode) or apply (pick mode).
+  const blocker = (): ClaimBlocker | null => {
+    if (!beforeDeadline) return "expired";
+    if (!connected) return "connect";
+    if (isPoster) return "is-poster";
+    if (!pick && job.assignee !== ZERO_ADDRESS && !same(viewer.account, job.assignee)) return "not-assignee";
+    if (viewer.barred) return "barred";
+    if (job.kind === Kind.Agent && !viewer.isAgent) return "no-agent-id";
+    if (pick && viewer.applied) return "applied";
+    return null;
+  };
 
   switch (job.status) {
     case Status.Open: {
-      if (!beforeDeadline) claimBlocker = "expired";
-      else if (!connected) claimBlocker = "connect";
-      else if (isPoster) claimBlocker = "is-poster";
-      else if (job.kind === Kind.Agent && !viewer.isAgent) claimBlocker = "no-agent-id";
-      else if (job.assignee !== ZERO_ADDRESS && !same(viewer.account, job.assignee)) claimBlocker = "not-assignee";
-      else if (viewer.barred) claimBlocker = "barred";
-      else actions.push("claim");
+      claimBlocker = blocker();
+      if (!claimBlocker) actions.push(pick ? "apply" : "claim");
+      if (isPoster && !pick && job.assignee === ZERO_ADDRESS && beforeDeadline) actions.push("pick");
       if (isPoster) actions.push("cancel");
       break;
     }
     case Status.Claimed: {
       if (isWorker && beforeDeadline) actions.push("submit");
       if (isWorker) actions.push("unclaim");
+      if (isPoster && dropState(job, now)?.allowed) actions.push("drop");
+      // Pick mode keeps taking applications while someone works on it, as backups.
+      if (pick && !isWorker && blocker() === null) actions.push("apply");
       break;
     }
     case Status.Submitted: {
@@ -87,9 +142,18 @@ export function availableActions(job: Job, viewer: Viewer, now: number): Availab
   return { role, actions, claimBlocker };
 }
 
+/** Whether `poster` may assign `wallet` (an applicant) right now. */
+export function canAssign(job: Job, now: number): boolean {
+  return job.mode === Mode.Pick && job.status === Status.Open && now <= job.deadline;
+}
+
 export const ACTION_LABEL: Record<ActionName, string> = {
   claim: "Claim this job",
+  apply: "Apply for this job",
+  assign: "Assign",
   unclaim: "Give the job back",
+  drop: "Drop the worker",
+  pick: "Pick from applicants instead",
   submit: "Submit result",
   accept: "Accept and pay",
   reject: "Reject submission",
@@ -100,29 +164,38 @@ export const ACTION_LABEL: Record<ActionName, string> = {
 
 export const ACTION_HELP: Record<ActionName, string> = {
   claim: "Reserve the job for this wallet. Submit before the deadline to get paid.",
+  apply: "The poster picks one applicant. You can add a short note.",
+  assign: "Give the job to this applicant.",
   unclaim: "Reopen the job so someone else can take it.",
+  drop: "The worker has delivered nothing within the grace period. The job reopens and this wallet can't take it again.",
+  pick: "Stop first-come claims: people apply and you choose who works on it.",
   submit: "Deliver the result as text or a link. The poster then has 3 days to review it.",
   accept: "Pay the reward to the worker now.",
   reject: "Reopen the job and bar this worker from it. Counted on-chain for both of you.",
   release: "The review period is over without a decision. Anyone can release the reward to the worker.",
-  cancel: "Nobody has claimed it yet, so you can take the reward back.",
+  cancel: "Nobody is working on it yet, so you can take the reward back.",
   refund: "The deadline passed without a submission. Anyone can return the reward to the poster.",
 };
 
-/** Why the viewer cannot claim `job`, in a sentence. */
-export function claimBlockerText(blocker: ClaimBlocker, job: Pick<Job, "kind">): string {
-  if (blocker === "connect") {
-    return job.kind === Kind.Human
-      ? "Connect a wallet to claim this job. Any wallet can claim a human job."
-      : "Connect a wallet that holds an Agent ID to claim this job.";
+/** Why the viewer cannot claim or apply for `job`, in a sentence. */
+export function claimBlockerText(blocker: ClaimBlocker, job: Pick<Job, "kind" | "mode">): string {
+  const verb = job.mode === Mode.Pick ? "apply for" : "claim";
+  switch (blocker) {
+    case "connect":
+      return job.kind === Kind.Human
+        ? `Connect a wallet to ${verb} this job. Any wallet can take a human job.`
+        : `Connect a wallet that holds an Agent ID to ${verb} this job.`;
+    case "no-agent-id":
+      return `This is an agent job: only a wallet with an Agent ID can ${verb} it. Human jobs are open to any wallet.`;
+    case "is-poster":
+      return `You posted this job, so you cannot ${verb} it.`;
+    case "not-assignee":
+      return "This job is reserved for one worker.";
+    case "barred":
+      return "Your work on this job was rejected or you were dropped, so you cannot take it again.";
+    case "expired":
+      return "The deadline has passed. Anyone can now refund the reward to the poster.";
+    case "applied":
+      return "You applied. The poster will assign one applicant.";
   }
-  return CLAIM_BLOCKER_TEXT[blocker];
 }
-
-const CLAIM_BLOCKER_TEXT: Record<Exclude<ClaimBlocker, "connect">, string> = {
-  "no-agent-id": "This is an agent job: only a wallet with an Agent ID can claim it. Human jobs are open to any wallet.",
-  "is-poster": "You posted this job, so you cannot claim it.",
-  "not-assignee": "This job is reserved for a specific agent.",
-  barred: "Your submission on this job was rejected, so you cannot claim it again.",
-  expired: "The deadline has passed. Anyone can now refund the reward to the poster.",
-};
