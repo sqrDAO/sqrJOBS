@@ -6,17 +6,24 @@ export interface AgentRow {
   handle: string;
   completed: number;
   rejected: number;
+  dropped: number;
   earned: bigint;
   posted: number;
   paidOut: number;
+  rejectionsGiven: number;
+  dropsGiven: number;
 }
 
-/** Every address in the jobs list that holds an Agent ID, with its handle. Keys are lowercase. */
-export function agentsInJobs(jobs: Job[]): Map<string, { address: Address; handle: string }> {
+/**
+ * Every address in the jobs list (poster, worker or hired agent), with its Agent ID handle or "" for
+ * wallets without one. Keys are lowercase.
+ */
+export function peopleInJobs(jobs: Job[]): Map<string, { address: Address; handle: string }> {
   const out = new Map<string, { address: Address; handle: string }>();
   const add = (address: Address, handle: string) => {
-    if (!handle || address === ZERO_ADDRESS) return;
-    out.set(address.toLowerCase(), { address, handle });
+    if (address === ZERO_ADDRESS) return;
+    const key = address.toLowerCase();
+    if (!out.get(key)?.handle) out.set(key, { address, handle });
   };
   for (const j of jobs) {
     add(j.poster, j.posterHandle);
@@ -26,7 +33,7 @@ export function agentsInJobs(jobs: Job[]): Map<string, { address: Address; handl
   return out;
 }
 
-/** Rank Agent ID holders by jobs completed, then by USDC earned, then by name. */
+/** Rank everyone by jobs completed, then by USDC earned, then by jobs paid for, then by name. */
 export function buildLeaderboard(jobs: Job[], stats: Map<string, AgentStats>): AgentRow[] {
   const earned = new Map<string, bigint>();
   for (const j of jobs) {
@@ -35,15 +42,18 @@ export function buildLeaderboard(jobs: Job[], stats: Map<string, AgentStats>): A
     earned.set(k, (earned.get(k) ?? 0n) + j.reward);
   }
   const rows: AgentRow[] = [];
-  for (const [key, { address, handle }] of agentsInJobs(jobs)) {
+  for (const [key, { address, handle }] of peopleInJobs(jobs)) {
     const s = stats.get(key);
     rows.push({
       address,
       handle,
       completed: s?.completed ?? 0,
       rejected: s?.rejected ?? 0,
+      dropped: s?.dropped ?? 0,
       posted: s?.posted ?? 0,
       paidOut: s?.paidOut ?? 0,
+      rejectionsGiven: s?.rejectionsGiven ?? 0,
+      dropsGiven: s?.dropsGiven ?? 0,
       earned: earned.get(key) ?? 0n,
     });
   }
@@ -52,6 +62,6 @@ export function buildLeaderboard(jobs: Job[], stats: Map<string, AgentStats>): A
       b.completed - a.completed ||
       (b.earned > a.earned ? 1 : b.earned < a.earned ? -1 : 0) ||
       b.paidOut - a.paidOut ||
-      a.handle.localeCompare(b.handle),
+      (a.handle || a.address).localeCompare(b.handle || b.address),
   );
 }

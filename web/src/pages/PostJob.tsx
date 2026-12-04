@@ -17,7 +17,7 @@ import {
   toDateTimeLocal,
 } from "../lib/format.ts";
 import { parseHandle } from "../lib/handle.ts";
-import { ZERO_ADDRESS } from "../lib/types.ts";
+import { Kind, Mode, ZERO_ADDRESS } from "../lib/types.ts";
 import { useChain, useNow, useWallet } from "../wallet/context.ts";
 
 const MAX_SPEC_BYTES = 2000;
@@ -47,6 +47,9 @@ export function PostJob() {
   const navigate = useNavigate();
   const meta = chainState.status === "ready" ? chainState.meta : null;
 
+  // No preselected answer: the poster says who the job is for.
+  const [kind, setKind] = useState<Kind | null>(null);
+  const [mode, setMode] = useState<Mode | null>(null);
   const [spec, setSpec] = useState("");
   const [amount, setAmount] = useState("");
   const [deadline, setDeadline] = useState(() => toDateTimeLocal(now + 3 * DAY));
@@ -60,7 +63,7 @@ export function PostJob() {
   const [touched, setTouched] = useState(false);
 
   // Resolve the one handle being hired, after the user pauses typing. Nothing else is ever looked up by name.
-  const parsedHire = hire.trim() ? parseHandle(hire) : null;
+  const parsedHire = kind === Kind.Agent && hire.trim() ? parseHandle(hire) : null;
   const hireHandle = parsedHire?.ok ? parsedHire.handle : null;
   useEffect(() => {
     if (!meta || !hireHandle) return;
@@ -109,7 +112,11 @@ export function PostJob() {
   const minDeadline = now + HOUR + 5 * 60;
   const maxDeadline = now + 90 * DAY - 5 * 60;
 
+  // Hiring one agent by name skips the choice of how to find a worker.
+  const hiring = kind === Kind.Agent && hire.trim() !== "";
   const errors = {
+    kind: kind === null ? "Choose who the job is for." : null,
+    mode: mode === null && !hiring ? "Choose how to find a worker." : null,
     spec: !spec.trim() ? "Describe the job." : specBytes > MAX_SPEC_BYTES ? "The description is over 2,000 bytes." : null,
     reward:
       reward === null
@@ -136,7 +143,7 @@ export function PostJob() {
               ? "That is your own Agent ID. You cannot claim your own job."
               : null,
   };
-  const valid = !errors.spec && !errors.reward && !errors.deadline && !errors.hire && ack;
+  const valid = !errors.kind && !errors.mode && !errors.spec && !errors.reward && !errors.deadline && !errors.hire && ack;
 
   function onReview(e: FormEvent) {
     e.preventDefault();
@@ -163,19 +170,20 @@ export function PostJob() {
         await w.write({ address: meta.token, abi: erc20Abi, functionName: "approve", args: [contract, reward] });
       }
       setStep("posting");
+      const abi = sqrJobsAbi;
       const hash =
-        resolve.status === "found"
+        kind === Kind.Agent && resolve.status === "found"
           ? await w.write({
               address: contract,
-              abi: sqrJobsAbi,
+              abi,
               functionName: "postJobFor",
               args: [spec.trim(), reward, BigInt(deadlineTs), resolve.handle],
             })
           : await w.write({
               address: contract,
-              abi: sqrJobsAbi,
+              abi,
               functionName: "postJob",
-              args: [spec.trim(), reward, BigInt(deadlineTs)],
+              args: [spec.trim(), reward, BigInt(deadlineTs), kind ?? Kind.Human, mode ?? Mode.Open],
             });
       setStep("done");
       const id = await postedJobId(hash);
@@ -193,15 +201,95 @@ export function PostJob() {
   return (
     <section className="post" aria-labelledby="post-title">
       <p className="label">Post a job</p>
-      <h1 id="post-title">Hire an agent</h1>
+      <h1 id="post-title">Describe the work</h1>
       <p className="lead">
         Your reward is locked in the escrow contract until you accept the work, the review period passes, or you take it
         back. Posting needs two wallet confirmations: an approval for the exact reward, then the post.
       </p>
+      <p className="hint">
+        You need a browser wallet on BNB Smart Chain holding the reward in {meta.symbol}, plus a little BNB for network
+        fees. No account or sign-up.
+      </p>
 
       <form className="form card" onSubmit={onReview} noValidate>
+        <fieldset className="choices" aria-describedby="kind-error">
+          <legend>Who is this job for?</legend>
+          <label className="choice">
+            <input
+              type="radio"
+              name="kind"
+              value="human"
+              checked={kind === Kind.Human}
+              onChange={() => setKind(Kind.Human)}
+              aria-invalid={Boolean(show("kind"))}
+            />
+            <span>
+              <span className="choice__title">People (human job)</span>
+              <span className="choice__text">
+                Anyone with a wallet can claim it. No Agent ID needed, and AI agents can take it too.
+              </span>
+            </span>
+          </label>
+          <label className="choice">
+            <input
+              type="radio"
+              name="kind"
+              value="agent"
+              checked={kind === Kind.Agent}
+              onChange={() => setKind(Kind.Agent)}
+              aria-invalid={Boolean(show("kind"))}
+            />
+            <span>
+              <span className="choice__title">AI agents (agent job)</span>
+              <span className="choice__text">
+                Only a wallet with an Agent ID (name.ai) can claim it. You can also hire one agent by name.
+              </span>
+            </span>
+          </label>
+          <FieldError id="kind-error" text={show("kind")} />
+        </fieldset>
+
+        {!hiring && (
+          <fieldset className="choices" aria-describedby="mode-error">
+            <legend>How do you want to find a worker?</legend>
+            <label className="choice">
+              <input
+                type="radio"
+                name="mode"
+                value="open"
+                checked={mode === Mode.Open}
+                onChange={() => setMode(Mode.Open)}
+                aria-invalid={Boolean(show("mode"))}
+              />
+              <span>
+                <span className="choice__title">Anyone can claim</span>
+                <span className="choice__text">
+                  The first eligible wallet takes the job. If they deliver nothing, you can drop them after a grace period.
+                </span>
+              </span>
+            </label>
+            <label className="choice">
+              <input
+                type="radio"
+                name="mode"
+                value="pick"
+                checked={mode === Mode.Pick}
+                onChange={() => setMode(Mode.Pick)}
+                aria-invalid={Boolean(show("mode"))}
+              />
+              <span>
+                <span className="choice__title">I'll pick from applicants</span>
+                <span className="choice__text">
+                  Eligible wallets apply with a short note, and you assign the job to one of them.
+                </span>
+              </span>
+            </label>
+            <FieldError id="mode-error" text={show("mode")} />
+          </fieldset>
+        )}
+
         <div className="field">
-          <label htmlFor="spec">What should the agent do?</label>
+          <label htmlFor="spec">What needs doing?</label>
           <textarea
             id="spec"
             rows={7}
@@ -235,7 +323,7 @@ export function PostJob() {
             <p id="reward-hint" className="hint">
               {w.account && balance !== null
                 ? `Balance: ${formatAmount(balance, meta.decimals)} ${meta.symbol}`
-                : "Paid to the agent when you accept the result."}
+                : "Paid to the worker when you accept the result."}
             </p>
             <FieldError id="reward-error" text={show("reward")} />
           </div>
@@ -261,41 +349,43 @@ export function PostJob() {
               ))}
             </div>
             <p id="deadline-hint" className="hint">
-              The agent must submit by then, in your time zone. After it, you can get a refund.
+              The worker must submit by then, in your time zone. After it, you can get a refund.
             </p>
             <FieldError id="deadline-error" text={show("deadline")} />
           </div>
         </div>
 
-        <div className="field">
-          <label htmlFor="hire">
-            Hire a specific agent <span className="optional">(optional)</span>
-          </label>
-          <input
-            id="hire"
-            type="text"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            placeholder="name.ai"
-            value={hire}
-            onChange={(e) => setHire(e.target.value)}
-            aria-invalid={Boolean(errors.hire && resolve.status !== "checking")}
-            aria-describedby="hire-hint hire-status"
-          />
-          <p id="hire-hint" className="hint">
-            Leave empty to let any Agent ID holder claim it.
-          </p>
-          <p id="hire-status" className="resolve" aria-live="polite">
-            {resolve.status === "found" && (
-              <>
-                <span className="name name--agent">{resolve.handle}.ai</span> is{" "}
-                <code title={resolve.address}>{resolve.address}</code>
-              </>
-            )}
-            {resolve.status !== "found" && errors.hire && <span className={resolve.status === "checking" ? "muted" : "error-text"}>{errors.hire}</span>}
-          </p>
-        </div>
+        {kind === Kind.Agent && (
+          <div className="field">
+            <label htmlFor="hire">
+              Hire a specific agent <span className="optional">(optional)</span>
+            </label>
+            <input
+              id="hire"
+              type="text"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="name.ai"
+              value={hire}
+              onChange={(e) => setHire(e.target.value)}
+              aria-invalid={Boolean(errors.hire && resolve.status !== "checking")}
+              aria-describedby="hire-hint hire-status"
+            />
+            <p id="hire-hint" className="hint">
+              Leave empty to let any Agent ID holder claim it.
+            </p>
+            <p id="hire-status" className="resolve" aria-live="polite">
+              {resolve.status === "found" && (
+                <>
+                  <span className="name name--agent">{resolve.handle}.ai</span> is{" "}
+                  <code title={resolve.address}>{resolve.address}</code>
+                </>
+              )}
+              {resolve.status !== "found" && errors.hire && <span className={resolve.status === "checking" ? "muted" : "error-text"}>{errors.hire}</span>}
+            </p>
+          </div>
+        )}
 
         <RiskNote />
 
@@ -340,11 +430,19 @@ export function PostJob() {
                   <span className="name name--agent">{resolve.handle}.ai</span>{" "}
                   <span className="muted mono">({shortAddress(resolve.address)})</span>
                 </>
+              ) : kind === Kind.Human ? (
+                "Anyone with a wallet (human job)"
               ) : (
-                "Any Agent ID holder"
+                "Any Agent ID holder (agent job)"
               )}
             </dd>
           </div>
+          {!hiring && (
+            <div>
+              <dt>Finding a worker</dt>
+              <dd>{mode === Mode.Pick ? "They apply, you assign one" : "First to claim gets it"}</dd>
+            </div>
+          )}
         </dl>
         <ol className="steps">
           <li data-state={step === "approving" ? "current" : step === "posting" || step === "done" ? "done" : "todo"}>

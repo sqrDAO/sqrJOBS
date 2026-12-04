@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { checkDeadlineWindow, normalizeHandle, parseAmount, parseDeadline, parseStatus, readTextArg, UsageError } from "../src/parse.ts";
+import { resolveContract } from "../src/cli.ts";
+import {
+  checkDeadlineWindow,
+  jobModeName,
+  jobTypeName,
+  normalizeHandle,
+  parseAmount,
+  parseDeadline,
+  parseJobMode,
+  parseJobType,
+  parseStatus,
+  readTextArg,
+  UsageError,
+} from "../src/parse.ts";
 
 describe("parseAmount", () => {
   it("parses whole and fractional amounts into base units", () => {
@@ -67,5 +80,40 @@ describe("parseStatus / readTextArg", () => {
     expect(readTextArg("@spec.md", "spec", () => "from file\n")).toBe("from file");
     expect(() => readTextArg("@missing", "spec", () => { throw new Error("ENOENT"); })).toThrow(/Cannot read/);
     expect(() => readTextArg("  ", "spec")).toThrow(/empty/);
+  });
+});
+
+describe("job types", () => {
+  it("parses --type", () => {
+    expect(parseJobType("human")).toBe("human");
+    expect(parseJobType(" Agent ")).toBe("agent");
+    expect(() => parseJobType("people")).toThrow(UsageError);
+  });
+  it("names the contract's Kind", () => {
+    expect(jobTypeName(0)).toBe("agent");
+    expect(jobTypeName(1)).toBe("human");
+  });
+  it("parses --mode and names the contract's Mode", () => {
+    expect(parseJobMode("pick")).toBe("pick");
+    expect(parseJobMode(" OPEN ")).toBe("open");
+    expect(() => parseJobMode("first")).toThrow(UsageError);
+    expect(jobModeName(0)).toBe("open");
+    expect(jobModeName(1)).toBe("pick");
+  });
+});
+
+describe("resolveContract", () => {
+  const NEW = "0x00000000000000000000000000000000000000c2";
+  const OTHER = "0x00000000000000000000000000000000000000c3";
+  it("uses the built-in mainnet address by default", () => {
+    expect(resolveContract({}, {}, NEW)).toBe(NEW);
+  });
+  it("has no address while none is configured", () => {
+    expect(resolveContract({}, {}, "")).toBeUndefined();
+    expect(resolveContract({}, { SQRJOBS_ADDRESS: "" }, "")).toBeUndefined();
+  });
+  it("lets --contract and SQRJOBS_ADDRESS override", () => {
+    expect(resolveContract({ contract: OTHER }, { SQRJOBS_ADDRESS: NEW }, "")).toBe(OTHER);
+    expect(resolveContract({}, { SQRJOBS_ADDRESS: OTHER }, NEW)).toBe(OTHER);
   });
 });

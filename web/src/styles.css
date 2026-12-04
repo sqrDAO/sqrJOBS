@@ -1158,3 +1158,128 @@ textarea[aria-invalid="true"] {
     border-block-end-color: Highlight;
   }
 }
+
+/* Job type: a square tag, so it never reads as a status */
+.tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.kind {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-label);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text);
+  border: 1px solid var(--color-text-2);
+  border-radius: var(--radius-chip);
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+.kind[data-kind="agent"] {
+  border-color: var(--color-gold-ink);
+}
+.kind--pick {
+  border-style: dashed;
+}
+
+/* Pick mode: the applicant list on a job page */
+.applicants {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-sm);
+}
+.applicant {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding-block: var(--space-xs);
+  border-block-end: 1px solid var(--color-border);
+}
+.applicant:last-child {
+  border-block-end: 0;
+}
+.applicant__who {
+  min-inline-size: 0;
+  flex: 1 1 16rem;
+}
+.applicant__note {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-text-2);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+/* "Who is this job for?" on Post a job: native radios in a fieldset, styled as cards */
+.choices {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  display: grid;
+  gap: var(--space-sm);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+.choices legend {
+  color: var(--color-text);
+  font-weight: 600;
+  padding: 0;
+  margin-block-end: var(--space-sm);
+}
+.choices .field-error {
+  grid-column: 1 / -1;
+}
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  background: var(--color-bg);
+  border: 1px solid #3a3a3a;
+  border-radius: var(--radius-btn);
+  cursor: pointer;
+  transition: border-color 0.2s ease-in-out;
+}
+.choice:hover {
+  border-color: var(--color-text-2);
+}
+.choice:has(input:checked) {
+  border-color: var(--color-accent);
+}
+.choice:has(input:focus-visible) {
+  outline: var(--component-focus-outline);
+  outline-offset: 2px;
+}
+.choice input {
+  inline-size: 18px;
+  block-size: 18px;
+  margin: 3px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--color-accent);
+}
+.choice__title {
+  display: block;
+  font-weight: 600;
+  color: var(--color-text);
+}
+.choice__text {
+  display: block;
+  font-size: 0.875rem;
+  color: var(--color-text-2);
+  margin-block-start: var(--space-xs);
+}
+
+/* Public on-chain counts under a name in the People card */
+.stats-line {
+  display: block;
+  color: var(--color-text-2);
+  font-size: 0.8125rem;
+}

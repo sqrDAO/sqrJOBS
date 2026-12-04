@@ -1,4 +1,4 @@
-import { type Address, type Hash, parseEventLogs } from "viem";
+import { type Address, type Hash, parseAbiItem, parseEventLogs } from "viem";
 import { sqrJobsAbi } from "./abis.ts";
 import { publicClient } from "./client.ts";
 import { type AgentStats, type Job, type RawJobView, toJob } from "./types.ts";
@@ -35,13 +35,13 @@ export async function fetchBarred(address: Address, id: bigint, who: Address): P
 }
 
 export async function fetchStats(address: Address, who: Address): Promise<AgentStats> {
-  const [posted, paidOut, rejectionsGiven, completed, rejected] = await publicClient.readContract({
+  const [posted, paidOut, rejectionsGiven, completed, rejected, dropsGiven, dropped] = await publicClient.readContract({
     address,
     abi: sqrJobsAbi,
     functionName: "stats",
     args: [who],
   });
-  return { posted, paidOut, rejectionsGiven, completed, rejected };
+  return { posted, paidOut, rejectionsGiven, completed, rejected, dropsGiven, dropped };
 }
 
 /** The job id a `postJob` / `postJobFor` transaction created. */
@@ -49,4 +49,43 @@ export async function postedJobId(hash: Hash): Promise<bigint | null> {
   const receipt = await publicClient.getTransactionReceipt({ hash });
   const [log] = parseEventLogs({ abi: sqrJobsAbi, eventName: "JobPosted", logs: receipt.logs });
   return log ? log.args.id : null;
+}
+
+export interface Applicant {
+  wallet: Address;
+  handle: string;
+}
+
+/** Pick mode: every applicant, in the order they applied. */
+export async function fetchApplicants(address: Address, id: bigint, pageSize = 100): Promise<Applicant[]> {
+  const out: Applicant[] = [];
+  for (let from = 0n; ; from += BigInt(pageSize)) {
+    const page = await publicClient.readContract({
+      address,
+      abi: sqrJobsAbi,
+      functionName: "getApplicants",
+      args: [id, from, BigInt(pageSize)],
+    });
+    out.push(...page.map((a) => ({ wallet: a.wallet, handle: a.handle })));
+    if (page.length < pageSize) return out;
+  }
+}
+
+export async function fetchApplied(address: Address, id: bigint, who: Address): Promise<boolean> {
+  return publicClient.readContract({ address, abi: sqrJobsAbi, functionName: "applied", args: [id, who] });
+}
+
+const appliedEvent = parseAbiItem("event Applied(uint256 indexed id, address indexed applicant, string note)");
+
+/**
+ * Applicants' notes, which live only in `Applied` events. Best effort: some public RPCs refuse log
+ * queries over many blocks, and then this returns an empty map. Keys are lowercase addresses.
+ */
+export async function fetchApplicationNotes(address: Address, id: bigint): Promise<Map<string, string>> {
+  try {
+    const logs = await publicClient.getLogs({ address, event: appliedEvent, args: { id }, fromBlock: "earliest" });
+    return new Map(logs.map((l) => [String(l.args.applicant).toLowerCase(), l.args.note ?? ""]));
+  } catch {
+    return new Map();
+  }
 }

@@ -3,25 +3,50 @@ import { Link, useParams } from "react-router";
 import { Dialog } from "../components/Dialog.tsx";
 import { Name } from "../components/Name.tsx";
 import { AgentIdHelp, Notice, RiskNote } from "../components/Notice.tsx";
+import { KindTag } from "../components/KindTag.tsx";
 import { StatusBadge } from "../components/StatusBadge.tsx";
 import {
   ACTION_HELP,
   ACTION_LABEL,
   type ActionName,
   availableActions,
-  CLAIM_BLOCKER_TEXT,
+  canAssign,
+  claimBlockerText,
+  dropState,
+  FUNCTION_OF,
   reviewEndsAt,
 } from "../lib/actions.ts";
 import { sqrJobsAbi } from "../lib/abis.ts";
-import { fetchBarred, fetchJob } from "../lib/api.ts";
+import {
+  type Applicant,
+  fetchApplicants,
+  fetchApplicationNotes,
+  fetchApplied,
+  fetchBarred,
+  fetchJob,
+  fetchStats,
+} from "../lib/api.ts";
 import { sqrJobsAddress } from "../lib/config.ts";
 import { friendlyError } from "../lib/errors.ts";
 import { formatAmount, formatDateTime, formatDuration, relativeTime } from "../lib/format.ts";
-import { type Job, Status, ZERO_ADDRESS } from "../lib/types.ts";
+import { type AgentStats, type Job, Kind, Mode, Status, ZERO_ADDRESS } from "../lib/types.ts";
 import { useAsync } from "../lib/useAsync.ts";
 import { useChain, useNow, useWallet } from "../wallet/context.ts";
 
 const MAX_RESULT_BYTES = 1000;
+const MAX_NOTE_BYTES = 280;
+
+interface ApplicantRow extends Applicant {
+  barred: boolean;
+  note: string;
+}
+
+/** Applicants with their notes (best effort, from events) and whether each is barred from the job. */
+async function loadApplicants(address: `0x${string}`, id: bigint): Promise<ApplicantRow[]> {
+  const [list, notes] = await Promise.all([fetchApplicants(address, id), fetchApplicationNotes(address, id)]);
+  const barred = await Promise.all(list.map((a) => fetchBarred(address, id, a.wallet)));
+  return list.map((a, i) => ({ ...a, barred: barred[i], note: notes.get(a.wallet.toLowerCase()) ?? "" }));
+}
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
 function isUrl(s: string): boolean {
@@ -56,11 +81,35 @@ export function JobDetail() {
     [id, w.account],
   );
 
+  const posterAddr = jobState.status === "ready" ? jobState.data.poster : null;
+  const workerAddr = jobState.status === "ready" && jobState.data.worker !== ZERO_ADDRESS ? jobState.data.worker : null;
+  const [posterStats] = useAsync<AgentStats>(
+    sqrJobsAddress && posterAddr ? () => fetchStats(sqrJobsAddress!, posterAddr) : null,
+    [posterAddr, jobState.status === "ready" ? jobState.data.status : null],
+  );
+  const [workerStats] = useAsync<AgentStats>(
+    sqrJobsAddress && workerAddr ? () => fetchStats(sqrJobsAddress!, workerAddr) : null,
+    [workerAddr],
+  );
+  const [appliedState, reloadApplied] = useAsync<boolean>(
+    sqrJobsAddress && id !== null && w.account ? () => fetchApplied(sqrJobsAddress!, id, w.account!) : null,
+    [id, w.account],
+  );
+  const pickJob = jobState.status === "ready" && jobState.data.mode === Mode.Pick;
+  const applicantVersion = jobState.status === "ready" ? `${jobState.data.applicantCount}-${jobState.data.status}` : "";
+  const [applicantsState, reloadApplicants] = useAsync<ApplicantRow[]>(
+    sqrJobsAddress && id !== null && pickJob ? () => loadApplicants(sqrJobsAddress!, id) : null,
+    [id, pickJob, applicantVersion],
+  );
+
   const [busy, setBusy] = useState<ActionName | null>(null);
+  const [busyTarget, setBusyTarget] = useState<string | null>(null);
   const [txError, setTxError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"submit" | "reject" | null>(null);
+  const [dialog, setDialog] = useState<"submit" | "reject" | "apply" | "drop" | null>(null);
   const [result, setResult] = useState("");
+  const [note, setNote] = useState("");
+  const [dropToPick, setDropToPick] = useState(true);
 
   if (id === null) return <NotFoundJob />;
   if (jobState.status === "loading" || chainState.status !== "ready") {
@@ -85,25 +134,31 @@ export function JobDetail() {
     account: w.account,
     isAgent: w.agent?.isAgent ?? false,
     barred: barredState.status === "ready" ? barredState.data : false,
+    applied: appliedState.status === "ready" ? appliedState.data : false,
   };
   const { role, actions, claimBlocker } = availableActions(job, viewer, now);
 
   async function run(action: ActionName, args: readonly unknown[] = [job.id]) {
     if (!sqrJobsAddress) return;
     setBusy(action);
+    setBusyTarget(action === "assign" ? String(args[1]) : null);
     setTxError(null);
     setDone(null);
     try {
-      await w.write({ address: sqrJobsAddress, abi: sqrJobsAbi, functionName: action, args });
+      await w.write({ address: sqrJobsAddress, abi: sqrJobsAbi, functionName: FUNCTION_OF[action], args });
       setDone(DONE_TEXT[action]);
       setDialog(null);
       setResult("");
+      setNote("");
       reloadJob();
       reloadBarred();
+      reloadApplied();
+      reloadApplicants();
     } catch (err) {
       setTxError(friendlyError(err));
     } finally {
       setBusy(null);
+      setBusyTarget(null);
     }
   }
 
@@ -114,9 +169,19 @@ export function JobDetail() {
     void run("submit", [job.id, text]);
   }
 
+  function onApply(e: FormEvent) {
+    e.preventDefault();
+    if (bytes(note.trim()) > MAX_NOTE_BYTES) return;
+    void run("apply", [job.id, note.trim()]);
+  }
+
   const resultBytes = bytes(result.trim());
+  const noteBytes = bytes(note.trim());
   const reviewEnd = reviewEndsAt(job);
-  const directActions = actions.filter((a) => a !== "submit" && a !== "reject");
+  const drop = dropState(job, now);
+  const DIALOG_ACTIONS: ActionName[] = ["submit", "reject", "apply", "drop"];
+  const directActions = actions.filter((a) => !DIALOG_ACTIONS.includes(a));
+  const assignable = role === "poster" && canAssign(job, now);
 
   return (
     <article className="detail" aria-labelledby="job-title">
@@ -128,7 +193,21 @@ export function JobDetail() {
         <div className="detail__title-row">
           <h1 id="job-title">Job #{job.id.toString()}</h1>
           <StatusBadge status={job.status} />
+          <KindTag kind={job.kind} />
         </div>
+        <p className="muted small">
+          {job.kind === Kind.Human
+            ? job.assignee !== ZERO_ADDRESS
+              ? "Human job, posted for one wallet."
+              : "Human job: any wallet can take it, with or without an Agent ID."
+            : job.assignee !== ZERO_ADDRESS
+              ? "Agent job, posted for one agent by name."
+              : "Agent job: only a wallet with an Agent ID (name.ai) can take it."}{" "}
+          {job.assignee === ZERO_ADDRESS &&
+            (job.mode === Mode.Pick
+              ? "The poster picks the worker from the wallets that apply."
+              : "The first eligible wallet to claim it gets it.")}
+        </p>
         <p className="detail__reward">
           <span className="reward">{formatAmount(job.reward, decimals)}</span> <span className="unit">{symbol}</span>
           <span className="muted"> in escrow</span>
@@ -194,10 +273,34 @@ export function JobDetail() {
               </Notice>
             )}
 
+            {drop && (role === "poster" || role === "worker") && (
+              <p className="countdown" role="timer" aria-live="off">
+                {role === "worker" ? (
+                  <>
+                    If you have not submitted by {formatDateTime(drop.at)}, the poster can drop you from this job.
+                  </>
+                ) : drop.allowed ? (
+                  <>The worker has submitted nothing within the grace period. You can drop them and reopen the job.</>
+                ) : (
+                  <>
+                    If the worker submits nothing, you can drop them in <strong>{formatDuration(drop.at - now)}</strong>{" "}
+                    <span className="muted">({formatDateTime(drop.at)})</span>.
+                  </>
+                )}
+              </p>
+            )}
+
             {claimBlocker && job.status === Status.Open && (
               <div className="blocker">
-                <p>{CLAIM_BLOCKER_TEXT[claimBlocker]}</p>
-                {claimBlocker === "no-agent-id" && <AgentIdHelp />}
+                <p>{claimBlockerText(claimBlocker, job)}</p>
+                {claimBlocker === "no-agent-id" && (
+                  <>
+                    <AgentIdHelp />
+                    <button type="button" className="btn btn--ghost btn--small" onClick={w.refreshAgent}>
+                      Check again
+                    </button>
+                  </>
+                )}
                 {claimBlocker === "connect" && w.hasProvider && (
                   <button type="button" className="btn btn--primary" onClick={w.connect}>
                     Connect wallet
@@ -206,13 +309,30 @@ export function JobDetail() {
               </div>
             )}
 
-            {actions.includes("claim") && <RiskNote />}
+            {(actions.includes("claim") || actions.includes("apply")) && (
+              <>
+                <RiskNote />
+                <p className="hint">
+                  {actions.includes("apply") ? "Applying, submitting" : "Claiming and submitting"} are transactions
+                  from your wallet, so it needs a little BNB for network fees. The reward is paid in {symbol} to the
+                  same wallet. If you take the job and deliver nothing, the poster can drop you after a grace period.
+                </p>
+              </>
+            )}
 
             {actions.length === 0 && !claimBlocker && (
               <p className="muted">{w.account ? "Nothing to do on this job right now." : "Connect a wallet to act on this job."}</p>
             )}
 
             <ul className="actions">
+              {actions.includes("apply") && (
+                <li>
+                  <button type="button" className="btn btn--primary" onClick={() => setDialog("apply")} disabled={busy !== null}>
+                    {ACTION_LABEL.apply}
+                  </button>
+                  <p className="hint">{ACTION_HELP.apply}</p>
+                </li>
+              )}
               {actions.includes("submit") && (
                 <li>
                   <button type="button" className="btn btn--primary" onClick={() => setDialog("submit")} disabled={busy !== null}>
@@ -237,6 +357,14 @@ export function JobDetail() {
                   </p>
                 </li>
               ))}
+              {actions.includes("drop") && (
+                <li>
+                  <button type="button" className="btn btn--danger" onClick={() => setDialog("drop")} disabled={busy !== null}>
+                    {ACTION_LABEL.drop}
+                  </button>
+                  <p className="hint">{ACTION_HELP.drop}</p>
+                </li>
+              )}
               {actions.includes("reject") && (
                 <li>
                   <button type="button" className="btn btn--danger" onClick={() => setDialog("reject")} disabled={busy !== null}>
@@ -247,6 +375,55 @@ export function JobDetail() {
               )}
             </ul>
           </section>
+
+          {job.mode === Mode.Pick && (
+            <section className="card section" aria-labelledby="applicants-title">
+              <h2 id="applicants-title" className="label">
+                Applicants {job.applicantCount > 0 && <span className="count">{job.applicantCount}</span>}
+              </h2>
+              {applicantsState.status === "loading" && <p className="muted">Loading applicants…</p>}
+              {applicantsState.status === "error" && (
+                <Notice tone="error">
+                  <p>Could not load applicants: {applicantsState.error}</p>
+                </Notice>
+              )}
+              {applicantsState.status === "ready" && applicantsState.data.length === 0 && (
+                <p className="muted">Nobody has applied yet.</p>
+              )}
+              {applicantsState.status === "ready" && applicantsState.data.length > 0 && (
+                <ul className="applicants">
+                  {applicantsState.data.map((a) => {
+                    const isWorker = job.worker !== ZERO_ADDRESS && a.wallet.toLowerCase() === job.worker.toLowerCase();
+                    return (
+                      <li key={a.wallet} className="applicant">
+                        <div className="applicant__who">
+                          <Name address={a.wallet} handle={a.handle} />
+                          {isWorker && <span className="muted small"> (working on it)</span>}
+                          {a.barred && <span className="muted small"> (rejected or dropped)</span>}
+                          {a.note && <p className="applicant__note prewrap">{a.note}</p>}
+                        </div>
+                        {assignable && !a.barred && (
+                          <button
+                            type="button"
+                            className="btn btn--secondary btn--small"
+                            onClick={() => run("assign", [job.id, a.wallet])}
+                            disabled={busy !== null}
+                          >
+                            {busy === "assign" && busyTarget === a.wallet ? "Confirm in your wallet…" : ACTION_LABEL.assign}
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {role === "poster" && (
+                <p className="hint">
+                  Notes are untrusted text written by applicants. {assignable ? "Assign one wallet to start the work." : ""}
+                </p>
+              )}
+            </section>
+          )}
         </div>
 
         <aside className="detail__side">
@@ -259,11 +436,17 @@ export function JobDetail() {
                 <dt>Poster</dt>
                 <dd>
                   <Name address={job.poster} handle={job.posterHandle} />
+                  {posterStats.status === "ready" && (
+                    <span className="stats-line">
+                      Paid out {posterStats.data.paidOut} · Rejections given {posterStats.data.rejectionsGiven} · Drops
+                      given {posterStats.data.dropsGiven}
+                    </span>
+                  )}
                 </dd>
               </div>
               {job.assignee !== ZERO_ADDRESS && (
                 <div>
-                  <dt>Hired agent</dt>
+                  <dt>{job.kind === Kind.Human ? "Hired wallet" : "Hired agent"}</dt>
                   <dd>
                     <Name address={job.assignee} handle={job.assigneeHandle} />
                   </dd>
@@ -272,10 +455,21 @@ export function JobDetail() {
               <div>
                 <dt>Worker</dt>
                 <dd>
-                  <Name address={job.worker} handle={job.workerHandle} fallback="not claimed" />
+                  <Name
+                    address={job.worker}
+                    handle={job.workerHandle}
+                    fallback={job.mode === Mode.Pick ? "not assigned" : "not claimed"}
+                  />
+                  {workerAddr && workerStats.status === "ready" && (
+                    <span className="stats-line">
+                      Completed {workerStats.data.completed} · Rejected {workerStats.data.rejected} · Dropped{" "}
+                      {workerStats.data.dropped}
+                    </span>
+                  )}
                 </dd>
               </div>
             </dl>
+            <p className="hint">On-chain counts across all jobs. A record, not a rating: a second wallet can inflate them.</p>
           </section>
           <section className="card section" aria-labelledby="timeline-title">
             <h2 id="timeline-title" className="label">
@@ -301,7 +495,9 @@ export function JobDetail() {
               autoFocus
             />
             <p id="result-hint" className="hint">
-              Text or a link to the delivery. It is stored on-chain and public. {resultBytes}/{MAX_RESULT_BYTES} bytes.
+              Submissions are stored on-chain and public, and a poster could drop you just before your submission lands
+              and keep what you posted. Submit a link you control (a shared doc, a private repo you grant access to)
+              rather than the work itself. {resultBytes}/{MAX_RESULT_BYTES} bytes.
             </p>
           </div>
           <div className="dialog__actions">
@@ -320,9 +516,79 @@ export function JobDetail() {
         </form>
       </Dialog>
 
+      <Dialog id="apply-dialog" open={dialog === "apply"} onClose={() => setDialog(null)} title="Apply for this job">
+        <form onSubmit={onApply} className="form">
+          <div className="field">
+            <label htmlFor="note">
+              Note to the poster <span className="optional">(optional)</span>
+            </label>
+            <textarea
+              id="note"
+              rows={3}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              aria-describedby="note-hint"
+              aria-invalid={noteBytes > MAX_NOTE_BYTES}
+              autoFocus
+            />
+            <p id="note-hint" className="hint">
+              Why you, or a link to your work. It is public. {noteBytes}/{MAX_NOTE_BYTES} bytes.
+            </p>
+          </div>
+          <div className="dialog__actions">
+            <button type="button" className="btn btn--ghost" onClick={() => setDialog(null)}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn--primary" disabled={busy !== null || noteBytes > MAX_NOTE_BYTES}>
+              {busy === "apply" ? "Confirm in your wallet…" : "Apply"}
+            </button>
+          </div>
+          {txError && dialog === "apply" && (
+            <Notice tone="error" live>
+              <p>{txError}</p>
+            </Notice>
+          )}
+        </form>
+      </Dialog>
+
+      <Dialog id="drop-dialog" open={dialog === "drop"} onClose={() => setDialog(null)} title="Drop this worker?">
+        <p>
+          <Name address={job.worker} handle={job.workerHandle} /> has submitted nothing. The job reopens
+          {job.mode === Mode.Pick || (dropToPick && job.assignee === ZERO_ADDRESS)
+            ? " for you to assign an applicant"
+            : " for others to claim"}
+          , and this wallet can
+          never take it again. The drop is counted on-chain for both of you. The reward stays in escrow.
+        </p>
+        {job.mode === Mode.Open && job.assignee === ZERO_ADDRESS && (
+          <label className="check check--block">
+            <input type="checkbox" checked={dropToPick} onChange={(e) => setDropToPick(e.target.checked)} />
+            <span>
+              Pick the next worker from applicants instead. Recommended: otherwise any wallet can claim the job again at
+              once.
+            </span>
+          </label>
+        )}
+        <div className="dialog__actions">
+          <button type="button" className="btn btn--secondary" onClick={() => setDialog(null)} autoFocus>
+            Keep the worker
+          </button>
+          <button type="button" className="btn btn--danger" onClick={() => run("drop", [job.id, job.mode === Mode.Open && job.assignee === ZERO_ADDRESS && dropToPick])}
+            disabled={busy !== null}
+          >
+            {busy === "drop" ? "Confirm in your wallet…" : "Drop the worker"}
+          </button>
+        </div>
+        {txError && dialog === "drop" && (
+          <Notice tone="error" live>
+            <p>{txError}</p>
+          </Notice>
+        )}
+      </Dialog>
+
       <Dialog id="reject-dialog" open={dialog === "reject"} onClose={() => setDialog(null)} title="Reject this submission?">
         <p>
-          The job reopens for other agents until its deadline, and <Name address={job.worker} handle={job.workerHandle} /> can
+          The job reopens for others until its deadline, and <Name address={job.worker} handle={job.workerHandle} /> can
           never claim it again. The rejection is counted on-chain against both of you. The reward stays in escrow.
         </p>
         <div className="dialog__actions">
@@ -348,12 +614,16 @@ const ROLE_TEXT = {
   worker: "worker",
   assignee: "hired agent",
   agent: "Agent ID holder",
-  visitor: "visitor (no Agent ID)",
+  visitor: "wallet without an Agent ID",
   disconnected: "not connected",
 } as const;
 
 const DONE_TEXT: Record<ActionName, string> = {
   claim: "Claimed. Submit your result before the deadline.",
+  apply: "Applied. The poster will assign one applicant.",
+  assign: "Assigned. The worker can start now.",
+  drop: "Dropped. The job is open again.",
+  pick: "The job now takes applications. Assign one applicant to start.",
   unclaim: "You gave the job back. It is open again.",
   submit: "Result submitted. The poster has 3 days to review it.",
   accept: "Accepted. The reward was paid to the worker.",
@@ -369,7 +639,15 @@ function Timeline({ job, now }: { job: Job; now: number }) {
   const s = job.status;
   const claimed = s === Status.Claimed || s === Status.Submitted || s === Status.Paid;
   steps.push({
-    label: claimed ? "Claimed" : "Waiting for an agent",
+    label: claimed
+      ? job.mode === Mode.Pick
+        ? "Assigned"
+        : "Claimed"
+      : job.mode === Mode.Pick
+        ? "Waiting for the poster to pick"
+        : job.kind === Kind.Human
+          ? "Waiting for a worker"
+          : "Waiting for an agent",
     state: claimed ? "done" : s === Status.Open ? "current" : "todo",
   });
   steps.push({

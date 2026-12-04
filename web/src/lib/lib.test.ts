@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
-import { availableActions, REVIEW_PERIOD, roleOf, type Viewer } from "./actions.ts";
+import { availableActions, claimBlockerText, dropState, REVIEW_PERIOD, roleOf, type Viewer } from "./actions.ts";
 import { filterJobs, nextPage } from "./board.ts";
 import {
   displayName,
@@ -14,7 +14,16 @@ import {
 } from "./format.ts";
 import { parseHandle } from "./handle.ts";
 import { buildLeaderboard } from "./leaderboard.ts";
-import { type AgentStats, type Job, Status, ZERO_ADDRESS } from "./types.ts";
+import {
+  type AgentStats,
+  type Job,
+  Kind,
+  Mode,
+  type RawJobView,
+  Status,
+  toJob,
+  ZERO_ADDRESS,
+} from "./types.ts";
 
 const POSTER = "0x1111111111111111111111111111111111111111" as Address;
 const WORKER = "0x2222222222222222222222222222222222222222" as Address;
@@ -25,6 +34,8 @@ const E18 = 10n ** 18n;
 function job(over: Partial<Job> = {}): Job {
   return {
     id: 0n,
+    kind: Kind.Agent,
+    mode: Mode.Open,
     poster: POSTER,
     assignee: ZERO_ADDRESS,
     worker: ZERO_ADDRESS,
@@ -32,6 +43,9 @@ function job(over: Partial<Job> = {}): Job {
     createdAt: NOW - 100,
     deadline: NOW + 86400,
     submittedAt: 0,
+    claimedAt: 0,
+    applicantCount: 0,
+    dropAvailableAt: 0,
     status: Status.Open,
     spec: "Translate this",
     result: "",
@@ -42,7 +56,12 @@ function job(over: Partial<Job> = {}): Job {
   };
 }
 
-const viewer = (account: Address | null, isAgent = true, barred = false): Viewer => ({ account, isAgent, barred });
+const viewer = (account: Address | null, isAgent = true, barred = false, applied = false): Viewer => ({
+  account,
+  isAgent,
+  barred,
+  applied,
+});
 
 describe("formatAmount / parseAmount", () => {
   it("formats 18-decimal USDC", () => {
@@ -118,10 +137,23 @@ describe("availableActions", () => {
     expect(availableActions(job({ assignee: WORKER }), viewer(OTHER), NOW).claimBlocker).toBe("not-assignee");
     expect(availableActions(job({ assignee: WORKER }), viewer(WORKER), NOW).actions).toEqual(["claim"]);
   });
+  it("lets any wallet claim a human job", () => {
+    const h = job({ kind: Kind.Human });
+    expect(availableActions(h, viewer(OTHER, false), NOW)).toEqual({ role: "visitor", actions: ["claim"], claimBlocker: null });
+    expect(availableActions(h, viewer(OTHER, true), NOW).actions).toEqual(["claim"]);
+    expect(availableActions(h, viewer(POSTER, false), NOW).claimBlocker).toBe("is-poster");
+    expect(availableActions(h, viewer(OTHER, false, true), NOW).claimBlocker).toBe("barred");
+    expect(availableActions(h, viewer(OTHER, false), NOW + 86401).claimBlocker).toBe("expired");
+  });
+  it("words the claim blocker for the job type", () => {
+    expect(claimBlockerText("connect", job({ kind: Kind.Human }))).toMatch(/Any wallet/);
+    expect(claimBlockerText("connect", job())).toMatch(/Agent ID/);
+    expect(claimBlockerText("no-agent-id", job())).toMatch(/agent job/);
+  });
   it("lets the poster cancel but not claim", () => {
     const a = availableActions(job(), viewer(POSTER), NOW);
     expect(a.role).toBe("poster");
-    expect(a.actions).toEqual(["cancel"]);
+    expect(a.actions).toEqual(["pick", "cancel"]);
     expect(a.claimBlocker).toBe("is-poster");
   });
   it("offers refund to anyone after the deadline, and no claim", () => {
@@ -133,7 +165,9 @@ describe("availableActions", () => {
   it("lets the worker submit or unclaim a claimed job", () => {
     const j = job({ status: Status.Claimed, worker: WORKER });
     expect(availableActions(j, viewer(WORKER), NOW).actions).toEqual(["submit", "unclaim"]);
-    expect(availableActions(j, viewer(POSTER), NOW).actions).toEqual([]);
+    // The poster may switch a held open-mode job to pick mode, for the next worker.
+    expect(availableActions(j, viewer(POSTER), NOW).actions).toEqual(["pick"]);
+    expect(availableActions(job({ status: Status.Claimed, worker: WORKER, assignee: WORKER }), viewer(POSTER), NOW).actions).toEqual([]);
     expect(availableActions(j, viewer(OTHER), NOW).actions).toEqual([]);
     expect(availableActions(j, viewer(WORKER), NOW + 86401).actions).toEqual(["unclaim", "refund"]);
   });
@@ -166,6 +200,13 @@ describe("board", () => {
     job({ id: 2n, status: Status.Paid, worker: OTHER, poster: WORKER }),
     job({ id: 3n, status: Status.Refunded }),
   ];
+  it("filters by job type", () => {
+    const mixed = [job({ id: 0n }), job({ id: 1n, kind: Kind.Human }), job({ id: 2n, kind: Kind.Human, status: Status.Paid })];
+    expect(filterJobs(mixed, "all", null, "human").map((j) => j.id)).toEqual([1n, 2n]);
+    expect(filterJobs(mixed, "all", null, "agent").map((j) => j.id)).toEqual([0n]);
+    expect(filterJobs(mixed, "open", null, "human").map((j) => j.id)).toEqual([1n]);
+    expect(filterJobs(mixed, "all", null).length).toBe(3);
+  });
   it("filters by status and mine", () => {
     expect(filterJobs(jobs, "open", null).map((j) => j.id)).toEqual([0n]);
     expect(filterJobs(jobs, "in-progress", null).map((j) => j.id)).toEqual([1n]);
@@ -188,13 +229,98 @@ describe("leaderboard", () => {
       job({ status: Status.Open }),
     ];
     const stats = new Map<string, AgentStats>([
-      [WORKER.toLowerCase(), { posted: 0, paidOut: 0, rejectionsGiven: 0, completed: 1, rejected: 0 }],
-      [OTHER.toLowerCase(), { posted: 0, paidOut: 0, rejectionsGiven: 0, completed: 1, rejected: 1 }],
-      [POSTER.toLowerCase(), { posted: 3, paidOut: 2, rejectionsGiven: 0, completed: 0, rejected: 0 }],
+      [WORKER.toLowerCase(), { posted: 0, paidOut: 0, rejectionsGiven: 0, completed: 1, rejected: 0, dropsGiven: 0, dropped: 0 }],
+      [OTHER.toLowerCase(), { posted: 0, paidOut: 0, rejectionsGiven: 0, completed: 1, rejected: 1, dropsGiven: 0, dropped: 0 }],
+      [POSTER.toLowerCase(), { posted: 3, paidOut: 2, rejectionsGiven: 0, completed: 0, rejected: 0, dropsGiven: 0, dropped: 0 }],
     ]);
     const rows = buildLeaderboard(jobs, stats);
     expect(rows.map((r) => r.handle)).toEqual(["o", "w", "p"]);
     expect(rows[0].earned).toBe(50n * E18);
     expect(rows[2].paidOut).toBe(2);
+  });
+});
+
+describe("toJob", () => {
+  it("reads the job type", () => {
+    const raw = (kind: number): RawJobView => ({
+      id: 1n,
+      job: {
+        poster: POSTER,
+        assignee: ZERO_ADDRESS,
+        worker: ZERO_ADDRESS,
+        reward: E18,
+        createdAt: 1n,
+        deadline: 2n,
+        submittedAt: 0n,
+        claimedAt: 5n,
+        applicantCount: 3,
+        status: 1,
+        kind,
+        mode: 1,
+        spec: "s",
+        result: "",
+      },
+      posterHandle: "",
+      assigneeHandle: "",
+      workerHandle: "",
+      dropAvailableAt: 9n,
+    });
+    expect(toJob(raw(1)).kind).toBe(Kind.Human);
+    expect(toJob(raw(0)).kind).toBe(Kind.Agent);
+    const j = toJob(raw(0));
+    expect([j.mode, j.claimedAt, j.applicantCount, j.dropAvailableAt]).toEqual([Mode.Pick, 5, 3, 9]);
+  });
+});
+
+describe("leaderboard without Agent IDs", () => {
+  it("ranks wallets without an Agent ID too", () => {
+    const s: AgentStats = { posted: 0, paidOut: 0, rejectionsGiven: 0, completed: 3, rejected: 1, dropsGiven: 0, dropped: 2 };
+    const rows = buildLeaderboard(
+      [job({ status: Status.Paid, worker: WORKER, workerHandle: "", kind: Kind.Human, reward: 3n * E18 })],
+      new Map([[WORKER.toLowerCase(), s]]),
+    );
+    expect(rows[0].dropped).toBe(2);
+    expect(rows.map((r) => [r.address, r.handle, r.completed, r.earned])).toEqual([
+      [WORKER, "", 3, 3n * E18],
+      [POSTER, "", 0, 0n],
+    ]);
+  });
+});
+
+describe("pick mode and dropping workers", () => {
+  const pick = (over: Partial<Job> = {}) => job({ mode: Mode.Pick, kind: Kind.Human, ...over });
+
+  it("offers apply instead of claim, to any wallet on a human job", () => {
+    const a = availableActions(pick(), viewer(OTHER, false), NOW);
+    expect(a.actions).toEqual(["apply"]);
+    expect(a.claimBlocker).toBeNull();
+  });
+  it("does not offer apply twice, or to a barred wallet, or to a wallet without an Agent ID on an agent job", () => {
+    expect(availableActions(pick(), viewer(OTHER, false, false, true), NOW).claimBlocker).toBe("applied");
+    expect(availableActions(pick(), viewer(OTHER, false, true), NOW).claimBlocker).toBe("barred");
+    expect(availableActions(pick({ kind: Kind.Agent }), viewer(OTHER, false), NOW).claimBlocker).toBe("no-agent-id");
+    expect(claimBlockerText("connect", pick())).toMatch(/apply for/);
+  });
+  it("keeps taking applications while someone works on it", () => {
+    const j = pick({ status: Status.Claimed, worker: WORKER, claimedAt: NOW - 10, dropAvailableAt: NOW + 3600 });
+    expect(availableActions(j, viewer(OTHER, false), NOW).actions).toEqual(["apply"]);
+    expect(availableActions(j, viewer(WORKER, false), NOW).actions).toEqual(["submit", "unclaim"]);
+  });
+  it("lets the poster switch an open job to pick mode, but not one hired for a name", () => {
+    expect(availableActions(job(), viewer(POSTER), NOW).actions).toEqual(["pick", "cancel"]);
+    expect(availableActions(job({ assignee: WORKER }), viewer(POSTER), NOW).actions).toEqual(["cancel"]);
+    expect(availableActions(pick(), viewer(POSTER), NOW).actions).toEqual(["cancel"]);
+  });
+  it("offers drop to the poster only once the grace period is over", () => {
+    const j = job({ status: Status.Claimed, worker: WORKER, claimedAt: NOW - 100, dropAvailableAt: NOW + 50 });
+    expect(availableActions(j, viewer(POSTER), NOW).actions).toEqual(["pick"]);
+    expect(dropState(j, NOW)).toEqual({ allowed: false, at: NOW + 50 });
+    expect(availableActions(j, viewer(POSTER), NOW + 50).actions).toEqual(["drop", "pick"]);
+    expect(availableActions(j, viewer(OTHER), NOW + 50).actions).toEqual([]);
+  });
+  it("never offers drop once a result is submitted", () => {
+    const j = job({ status: Status.Submitted, worker: WORKER, submittedAt: NOW - 10, dropAvailableAt: 0 });
+    expect(dropState(j, NOW + 10 * 86400)).toBeNull();
+    expect(availableActions(j, viewer(POSTER), NOW).actions).not.toContain("drop");
   });
 });

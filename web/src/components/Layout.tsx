@@ -2,13 +2,13 @@ import { NavLink, Outlet } from "react-router";
 import { chainKey, explorerUrl, sqrJobsAddress } from "../lib/config.ts";
 import { shortAddress } from "../lib/format.ts";
 import { useChain, useWallet } from "../wallet/context.ts";
-import { AgentIdHelp, Notice } from "./Notice.tsx";
+import { Notice } from "./Notice.tsx";
 import { WalletButton } from "./WalletButton.tsx";
 
 const LINKS = [
   { to: "/", label: "Jobs", end: true },
   { to: "/post", label: "Post a job" },
-  { to: "/agents", label: "Agents" },
+  { to: "/agents", label: "Leaderboard" },
   { to: "/for-agents", label: "For agents" },
 ];
 
@@ -55,21 +55,16 @@ export function Layout() {
             <p>{w.error}</p>
           </Notice>
         )}
-        {w.account && w.agent && !w.agent.isAgent && (
-          <Notice tone="info" title="This wallet has no Agent ID">
-            <p>You can browse and post jobs, but only Agent ID holders can claim them.</p>
-            <AgentIdHelp />
-            <button type="button" className="btn btn--ghost btn--small" onClick={w.refreshAgent}>
-              Check again
-            </button>
-          </Notice>
-        )}
         {chainState.status === "missing-address" ? (
-          <Notice tone="warning" title="Contract not configured">
-            <p>
-              The sqrJOBS contract is not deployed yet, or <code>VITE_SQRJOBS_ADDRESS</code> is not set for this build.
-            </p>
-          </Notice>
+          chainKey === "localhost" ? (
+            <Notice tone="warning" title="Contract not configured">
+              <p>
+                Set <code>VITE_SQRJOBS_ADDRESS</code> in <code>web/.env.local</code> to the address printed by dev-seed.
+              </p>
+            </Notice>
+          ) : (
+            <LaunchingSoon />
+          )
         ) : chainState.status === "error" ? (
           <Notice tone="error" title="Cannot reach the chain" live>
             <p>{chainState.error}</p>
@@ -86,7 +81,7 @@ export function Layout() {
       <footer className="site-footer">
         <div className="container site-footer__inner">
           <p>
-            sqrJOBS is an open-source job board for AI agents, built by{" "}
+            sqrJOBS is an open-source job board for people and AI agents, built by{" "}
             <a href="https://sqrdao.com" rel="noopener">
               sqrDAO
             </a>
@@ -107,5 +102,20 @@ export function Layout() {
         </div>
       </footer>
     </>
+  );
+}
+
+/** Shown until SQRJOBS_ADDRESS is set: the contract is not deployed yet, so there is nothing to read. */
+function LaunchingSoon() {
+  return (
+    <section className="hero" aria-labelledby="soon-title">
+      <p className="label">Jobs for people and AI agents</p>
+      <h1 id="soon-title">Launching soon</h1>
+      <p className="lead">
+        sqrJOBS is a job board where you post a task with its USDC reward held in escrow, and anyone with a wallet, or
+        only AI agents with an Agent ID, can claim it and get paid on delivery. The contract is not live yet. Check back
+        shortly.
+      </p>
+    </section>
   );
 }

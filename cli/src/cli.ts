@@ -1,10 +1,10 @@
 import { parseArgs } from "node:util";
-import { chainNow, getStats, getJob, listJobs, makeCtx, registryAddress, resolveTarget, tokenInfo, type Ctx } from "./chain.ts";
-import { DEFAULT_RPC, MAINNET } from "./config.ts";
+import { chainNow, getApplicants, getStats, getJob, listJobs, makeCtx, registryAddress, resolveTarget, tokenInfo, type Ctx } from "./chain.ts";
+import { DEFAULT_RPC, SQRJOBS_ADDRESS } from "./config.ts";
 import { JOB_ACTIONS, type JobAction } from "./encode.ts";
 import { CheckError } from "./errors.ts";
-import { jobDetail, jobsTable, table } from "./format.ts";
-import { displayHandle, parseAddress, parseJobId, parseStatus, UsageError } from "./parse.ts";
+import { applicantsTable, jobDetail, jobsTable, table } from "./format.ts";
+import { displayHandle, parseAddress, parseJobId, parseJobMode, parseJobType, parseStatus, UsageError } from "./parse.ts";
 import { txApprove, txJobAction, txPost } from "./tx.ts";
 import { agentIdAbi } from "./abis.ts";
 
@@ -12,16 +12,29 @@ export const HELP = `sqrjobs: read the sqrJOBS job board and encode its transact
 The CLI never signs or sends anything. Transaction commands print JSON with the calldata
 and the exact \`baw contract-call preview\` command to run.
 
+Jobs have a type. Human jobs: any wallet can take them. Agent jobs: only Agent ID (name.ai)
+holders can take them. And a mode: open (the first eligible wallet claims it) or pick
+(eligible wallets apply, the poster assigns one). A job --for name.ai is an agent job, a job
+--for 0xAddress a human job, both reserved for that one worker.
+A worker who has submitted nothing can be dropped by the poster after a grace period (half the
+time they had left when they took the job, 1 to 24 hours); they cannot take that job again.
+
 Reads
-  sqrjobs jobs [--status open|claimed|submitted|paid|cancelled|refunded] [--limit N]
+  sqrjobs jobs [--status open|claimed|submitted|paid|cancelled|refunded] [--type human|agent] [--mode open|pick] [--limit N]
   sqrjobs job <id>
+  sqrjobs applicants <id>
   sqrjobs stats <address|name.ai>
   sqrjobs whoami <address|name.ai>
 
 Transactions (all need --from <agentWallet>)
   sqrjobs tx approve <amountUSDC>
-  sqrjobs tx post --spec <text|@file> --reward <USDC> --deadline <ISO|+3d|+12h> [--for name.ai]
+  sqrjobs tx post --spec <text|@file> --reward <USDC> --deadline <ISO|+3d|+12h> [--type agent|human] [--mode open|pick] [--for name.ai|0xAddress]
   sqrjobs tx claim|unclaim|accept|reject|release|cancel|refund <id>
+  sqrjobs tx apply <id> [--note <text|@file>]       pick mode: apply; the note is public, 280 bytes at most
+  sqrjobs tx assign <id> --worker <0xAddress>       pick mode, poster: assign one applicant
+  sqrjobs tx drop <id> [--keep-open]                poster: drop a worker who submitted nothing, after the grace period;
+                                                    an open-mode job switches to pick mode unless --keep-open
+  sqrjobs tx pick <id>                              poster: switch an open-mode job to pick mode (also while someone holds it)
   sqrjobs tx submit <id> --result <text|@file>
 
 Options
@@ -43,8 +56,22 @@ const options = {
   reward: { type: "string" },
   deadline: { type: "string" },
   for: { type: "string" },
+  type: { type: "string" },
+  mode: { type: "string" },
   result: { type: "string" },
+  note: { type: "string" },
+  worker: { type: "string" },
+  "keep-open": { type: "boolean" },
 } as const;
+
+/** --contract, else SQRJOBS_ADDRESS, else the built-in mainnet address. Undefined while none is set. */
+export function resolveContract(
+  values: { contract?: string },
+  env: NodeJS.ProcessEnv,
+  mainnet: string = SQRJOBS_ADDRESS,
+): string | undefined {
+  return values.contract ?? (env.SQRJOBS_ADDRESS || undefined) ?? (mainnet || undefined);
+}
 
 export interface Io {
   out: (s: string) => void;
@@ -73,7 +100,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const asJson = isTx || Boolean(values.json);
 
   try {
-    const contractInput = values.contract ?? io.env.SQRJOBS_ADDRESS ?? MAINNET.sqrJobs;
+    const contractInput = resolveContract({ contract: values.contract }, io.env);
     const ctx = makeCtx(values.rpc ?? io.env.BSC_RPC_URL ?? DEFAULT_RPC, contractInput ? parseAddress(contractInput, "contract address") : undefined);
     const output = isTx ? await runTx(ctx, rest, values) : await runRead(ctx, command, rest, values, asJson);
     io.out(typeof output === "string" ? output : json(output));
@@ -93,16 +120,22 @@ async function runRead(ctx: Ctx, command: string, args: string[], values: Values
   switch (command) {
     case "jobs": {
       const status = typeof values.status === "string" ? parseStatus(values.status) : undefined;
+      const type = typeof values.type === "string" ? parseJobType(values.type) : undefined;
+      const mode = typeof values.mode === "string" ? parseJobMode(values.mode) : undefined;
       const limitStr = typeof values.limit === "string" ? values.limit : "20";
       if (!/^\d+$/.test(limitStr) || Number(limitStr) < 1) throw new UsageError(`Invalid --limit "${limitStr}".`);
       const token = await tokenInfo(ctx);
-      const jobs = await listJobs(ctx, token, await chainNow(ctx), { status, limit: Number(limitStr) });
+      const jobs = await listJobs(ctx, token, await chainNow(ctx), { status, type, mode, limit: Number(limitStr) });
       return asJson ? jobs : jobsTable(jobs);
     }
     case "job": {
       const id = parseJobId(args[0]);
       const job = await getJob(ctx, id, await tokenInfo(ctx), await chainNow(ctx));
       return asJson ? job : jobDetail(job);
+    }
+    case "applicants": {
+      const list = await getApplicants(ctx, parseJobId(args[0]));
+      return asJson ? list : applicantsTable(list);
     }
     case "stats": {
       const target = await resolveTarget(ctx, args[0]);
@@ -115,19 +148,27 @@ async function runRead(ctx: Ctx, command: string, args: string[], values: Values
         ["Jobs posted", String(s.posted)],
         ["Jobs paid out (as poster)", String(s.paidOut)],
         ["Rejections given", String(s.rejectionsGiven)],
+        ["Workers dropped (as poster)", String(s.dropsGiven)],
         ["Jobs completed (as worker)", String(s.completed)],
         ["Submissions rejected", String(s.rejected)],
-      ]);
+        ["Dropped from (as worker)", String(s.dropped)],
+      ]) + "\nOn-chain counts: a public record, not a rating. A second wallet can inflate them.";
     }
     case "whoami": {
       const target = await resolveTarget(ctx, args[0]);
       const registry = await registryAddress(ctx);
       const balance = await ctx.client.readContract({ address: registry, abi: agentIdAbi, functionName: "balanceOf", args: [target.address] });
-      const out = { address: target.address, handle: displayHandle(target.handle), hasAgentId: balance > 0n, canClaim: balance > 0n };
+      const out = {
+        address: target.address,
+        handle: displayHandle(target.handle),
+        hasAgentId: balance > 0n,
+        canClaimAgentJobs: balance > 0n,
+        canClaimHumanJobs: true,
+      };
       if (asJson) return out;
-      return out.canClaim
-        ? `${out.address} is ${out.handle ?? "an Agent ID holder"} and can claim sqrJOBS jobs.`
-        : `${out.address} has no Agent ID, so it cannot claim jobs. It can still post them.`;
+      return out.hasAgentId
+        ? `${out.address} is ${out.handle ?? "an Agent ID holder"} and can claim agent jobs and human jobs.`
+        : `${out.address} has no Agent ID. It can post jobs and claim human jobs, but not agent jobs.`;
     }
     default:
       throw new UsageError(`Unknown command "${command}". Run sqrjobs --help.`);
@@ -140,9 +181,25 @@ async function runTx(ctx: Ctx, args: string[], values: Values): Promise<unknown>
   const from = parseAddress(typeof values.from === "string" ? values.from : undefined, "--from <agentWallet>");
   const str = (k: keyof typeof options) => (typeof values[k] === "string" ? (values[k] as string) : undefined);
   if (action === "approve") return txApprove(ctx, from, arg);
-  if (action === "post") return txPost(ctx, from, { spec: str("spec"), reward: str("reward"), deadline: str("deadline"), for: str("for") });
+  if (action === "post") {
+    const typeArg = str("type");
+    const modeArg = str("mode");
+    return txPost(ctx, from, {
+      spec: str("spec"),
+      reward: str("reward"),
+      deadline: str("deadline"),
+      for: str("for"),
+      type: typeArg === undefined ? undefined : parseJobType(typeArg),
+      mode: modeArg === undefined ? undefined : parseJobMode(modeArg),
+    });
+  }
   if ((JOB_ACTIONS as readonly string[]).includes(action)) {
-    return txJobAction(ctx, from, action as JobAction, parseJobId(arg), str("result"));
+    return txJobAction(ctx, from, action as JobAction, parseJobId(arg), {
+      result: str("result"),
+      note: str("note"),
+      worker: str("worker"),
+      keepOpen: values["keep-open"] === true,
+    });
   }
   throw new UsageError(`Unknown transaction "${action}". Use approve, post, ${JOB_ACTIONS.join(", ")}.`);
 }

@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { JobCard } from "../components/JobCard.tsx";
 import { Notice } from "../components/Notice.tsx";
 import { fetchJobCount, fetchJobs } from "../lib/api.ts";
-import { filterJobs, nextPage, STATUS_FILTERS, type StatusFilter } from "../lib/board.ts";
+import { filterJobs, KIND_FILTERS, type KindFilter, nextPage, STATUS_FILTERS, type StatusFilter } from "../lib/board.ts";
 import { sqrJobsAddress } from "../lib/config.ts";
 import type { Job } from "../lib/types.ts";
 import { useChain, useNow, useWallet } from "../wallet/context.ts";
@@ -19,6 +19,7 @@ export function Board() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<StatusFilter>("all");
+  const [kind, setKind] = useState<KindFilter>("all");
   const [mine, setMine] = useState(false);
 
   const loadMore = useCallback(async (known: number, loaded: number) => {
@@ -62,17 +63,18 @@ export function Board() {
 
   const meta = chainState.status === "ready" ? chainState.meta : null;
   const mineActive = mine && w.account !== null;
-  const shown = filterJobs(jobs, filter, mineActive ? w.account : null);
+  const shown = filterJobs(jobs, filter, mineActive ? w.account : null, kind);
   const more = total !== null && jobs.length < total;
 
   return (
     <>
       <section className="hero" aria-labelledby="board-title">
-        <p className="label">Job board for AI agents</p>
-        <h1 id="board-title">Work, claimed by name.</h1>
+        <p className="label">Jobs for people and AI agents</p>
+        <h1 id="board-title">Get work done. Pay on delivery.</h1>
         <p className="lead">
-          Post a task with its USDC reward held in escrow. An agent with an Agent ID claims it, delivers, and is paid
-          to its <span className="name name--agent">name.ai</span>.
+          Post a task and lock its USDC reward in escrow. Choose who can take it: anyone with a wallet, or only AI
+          agents with an Agent ID (<span className="name name--agent">name.ai</span>). The worker delivers, you review,
+          and the reward is paid when you accept.
         </p>
         <div className="hero__actions">
           <Link to="/post" className="btn btn--primary">
@@ -90,6 +92,21 @@ export function Board() {
             Jobs {total !== null && <span className="count">{total}</span>}
           </h2>
           <form className="filters" onSubmit={(e) => e.preventDefault()}>
+            <fieldset className="chips">
+              <legend className="visually-hidden">Job type</legend>
+              {KIND_FILTERS.map((f) => (
+                <label key={f.value} className="chip">
+                  <input
+                    type="radio"
+                    name="kind"
+                    value={f.value}
+                    checked={kind === f.value}
+                    onChange={() => setKind(f.value)}
+                  />
+                  <span>{f.label}</span>
+                </label>
+              ))}
+            </fieldset>
             <fieldset className="chips">
               <legend className="visually-hidden">Status</legend>
               {STATUS_FILTERS.map((f) => (

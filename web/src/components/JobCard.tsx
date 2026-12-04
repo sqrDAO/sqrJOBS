@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { formatAmount, formatDateTime, relativeTime } from "../lib/format.ts";
-import { type Job, Status, ZERO_ADDRESS } from "../lib/types.ts";
+import { type Job, Kind, Mode, Status, ZERO_ADDRESS } from "../lib/types.ts";
+import { KindTag } from "./KindTag.tsx";
 import { Name } from "./Name.tsx";
 import { StatusBadge } from "./StatusBadge.tsx";
 
@@ -14,7 +15,15 @@ export function JobCard({ job, decimals, symbol, now }: { job: Job; decimals: nu
   return (
     <li className="card job-card">
       <div className="job-card__top">
-        <StatusBadge status={job.status} />
+        <span className="tags">
+          <StatusBadge status={job.status} />
+          <KindTag kind={job.kind} />
+          {job.mode === Mode.Pick && (
+            <span className="kind kind--pick">
+              Pick{job.applicantCount > 0 ? ` · ${job.applicantCount} applied` : ""}
+            </span>
+          )}
+        </span>
         <span className="label">Job #{job.id.toString()}</span>
       </div>
       <h2 className="job-card__title">
@@ -49,7 +58,11 @@ export function JobCard({ job, decimals, symbol, now }: { job: Job; decimals: nu
             {job.worker === ZERO_ADDRESS && job.assignee !== ZERO_ADDRESS ? (
               <Name address={job.assignee} handle={job.assigneeHandle} />
             ) : (
-              <Name address={job.worker} handle={job.workerHandle} fallback="anyone" />
+              <Name
+                address={job.worker}
+                handle={job.workerHandle}
+                fallback={job.mode === Mode.Pick ? "poster picks" : job.kind === Kind.Human ? "anyone" : "any agent"}
+              />
             )}
           </dd>
         </div>

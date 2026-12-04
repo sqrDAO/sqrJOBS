@@ -22,12 +22,15 @@ export const chain: Chain = {
 
 export const rpc = rpcUrl;
 
-/** The BNB Chain mainnet deployment, used on bsc when VITE_SQRJOBS_ADDRESS is not set. */
-export const MAINNET_SQRJOBS = "0x05Ca4ce9c7e97570a9f69B08Ab36a77050f039e4";
+/**
+ * The SqrJobs contract on BNB Chain. Empty until it is deployed (`npm run deploy:bsc` in contracts/);
+ * paste the address here. VITE_SQRJOBS_ADDRESS overrides it.
+ */
+export const SQRJOBS_ADDRESS: string = "0xf8c8FcBf6A2a645Ed4209FaD617F6898361f9dF7";
 
-const rawAddress = (env.VITE_SQRJOBS_ADDRESS || (chainKey === "bsc" ? MAINNET_SQRJOBS : "")).trim();
+const rawAddress = (env.VITE_SQRJOBS_ADDRESS || (chainKey === "bsc" ? SQRJOBS_ADDRESS : "")).trim();
 
-/** Null when no valid address is configured (for example on localhost without VITE_SQRJOBS_ADDRESS). */
+/** Null when no valid address is configured: the site then shows a "launching soon" page. */
 export const sqrJobsAddress: Address | null = isAddress(rawAddress) ? rawAddress : null;
 
 export const repoUrl = (env.VITE_REPO_URL || "https://github.com/sqrDAO/sqrJOBS").replace(/\/$/, "");

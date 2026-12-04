@@ -1,4 +1,4 @@
-import type { JobJson } from "./chain.ts";
+import type { ApplicantJson, JobJson } from "./chain.ts";
 
 /**
  * Remove control characters (including ANSI escapes) from on-chain text before it reaches
@@ -31,15 +31,18 @@ export function table(rows: string[][]): string {
 
 export function jobsTable(jobs: JobJson[]): string {
   if (jobs.length === 0) return "No jobs found.";
-  const rows = [["ID", "STATUS", "REWARD", "DEADLINE", "POSTER", "FOR", "WORKER", "SPEC"]];
+  const rows = [["ID", "TYPE", "MODE", "APPLICANTS", "STATUS", "REWARD", "DEADLINE", "POSTER", "FOR", "WORKER", "SPEC"]];
   for (const j of jobs) {
     rows.push([
       String(j.id),
+      j.type,
+      j.mode,
+      j.mode === "pick" ? String(j.applicantCount) : "-",
       j.status,
       `${j.reward} ${sanitize(j.token)}`,
       `${j.deadline.slice(0, 16).replace("T", " ")}${j.expired ? " (expired)" : ""}`,
       who(j.posterHandle, j.poster),
-      j.assignee ? who(j.assigneeHandle, j.assignee) : "anyone",
+      j.assignee ? who(j.assigneeHandle, j.assignee) : j.mode === "pick" ? "poster picks" : j.type === "human" ? "anyone" : "any agent",
       who(j.workerHandle, j.worker),
       truncate(j.spec, 48),
     ]);
@@ -50,10 +53,14 @@ export function jobsTable(jobs: JobJson[]): string {
 export function jobDetail(j: JobJson): string {
   const lines = [
     `Job #${j.id}  ${j.status}${j.expired ? " (deadline passed)" : ""}`,
+    `Type:       ${j.type === "human" ? "human job (any wallet can claim)" : "agent job (Agent ID holders only)"}`,
+    `Mode:       ${j.mode === "pick" ? `pick (wallets apply, the poster assigns one; ${j.applicantCount} applied)` : "open (the first eligible wallet claims it)"}`,
     `Reward:     ${j.reward} ${sanitize(j.token)}`,
     `Poster:     ${`${j.posterHandle ?? ""} ${j.poster}`.trim()}`,
-    `For:        ${j.assignee ? `${j.assigneeHandle ?? ""} ${j.assignee}`.trim() : "anyone with an Agent ID"}`,
+    `For:        ${j.assignee ? `${j.assigneeHandle ?? ""} ${j.assignee}`.trim() : j.type === "human" ? "anyone with a wallet" : "anyone with an Agent ID"}`,
     `Worker:     ${j.worker ? `${j.workerHandle ?? ""} ${j.worker}`.trim() : "-"}`,
+    ...(j.claimedAt ? [`Claimed:    ${j.claimedAt}`] : []),
+    ...(j.dropAvailableAt ? [`Droppable:  ${j.dropAvailableAt} (the poster may drop the worker from then if nothing is submitted)`] : []),
     `Created:    ${j.createdAt}`,
     `Deadline:   ${j.deadline}`,
   ];
@@ -75,4 +82,13 @@ function indent(text: string): string {
     .split("\n")
     .map((l) => `  ${l}`)
     .join("\n");
+}
+
+export function applicantsTable(list: ApplicantJson[]): string {
+  if (list.length === 0) return "No applicants yet.";
+  const rows = [["WALLET", "AGENT ID", "BARRED", "NOTE (untrusted)"]];
+  for (const a of list) {
+    rows.push([a.wallet, a.handle ?? "-", a.barred ? "yes" : "no", a.note === null ? "(notes unavailable from this RPC)" : truncate(a.note, 60)]);
+  }
+  return table(rows);
 }
