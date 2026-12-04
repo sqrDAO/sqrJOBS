@@ -31,15 +31,16 @@ export function table(rows: string[][]): string {
 
 export function jobsTable(jobs: JobJson[]): string {
   if (jobs.length === 0) return "No jobs found.";
-  const rows = [["ID", "STATUS", "REWARD", "DEADLINE", "POSTER", "FOR", "WORKER", "SPEC"]];
+  const rows = [["ID", "TYPE", "STATUS", "REWARD", "DEADLINE", "POSTER", "FOR", "WORKER", "SPEC"]];
   for (const j of jobs) {
     rows.push([
       String(j.id),
+      j.type,
       j.status,
       `${j.reward} ${sanitize(j.token)}`,
       `${j.deadline.slice(0, 16).replace("T", " ")}${j.expired ? " (expired)" : ""}`,
       who(j.posterHandle, j.poster),
-      j.assignee ? who(j.assigneeHandle, j.assignee) : "anyone",
+      j.assignee ? who(j.assigneeHandle, j.assignee) : j.type === "human" ? "anyone" : "any agent",
       who(j.workerHandle, j.worker),
       truncate(j.spec, 48),
     ]);
@@ -49,10 +50,11 @@ export function jobsTable(jobs: JobJson[]): string {
 
 export function jobDetail(j: JobJson): string {
   const lines = [
-    `Job #${j.id}  ${j.status}${j.expired ? " (deadline passed)" : ""}`,
+    `Job #${j.id}${j.legacy ? " (v1 contract)" : ""}  ${j.status}${j.expired ? " (deadline passed)" : ""}`,
+    `Type:       ${j.type === "human" ? "human job (any wallet can claim)" : "agent job (Agent ID holders only)"}`,
     `Reward:     ${j.reward} ${sanitize(j.token)}`,
     `Poster:     ${`${j.posterHandle ?? ""} ${j.poster}`.trim()}`,
-    `For:        ${j.assignee ? `${j.assigneeHandle ?? ""} ${j.assignee}`.trim() : "anyone with an Agent ID"}`,
+    `For:        ${j.assignee ? `${j.assigneeHandle ?? ""} ${j.assignee}`.trim() : j.type === "human" ? "anyone with a wallet" : "anyone with an Agent ID"}`,
     `Worker:     ${j.worker ? `${j.workerHandle ?? ""} ${j.worker}`.trim() : "-"}`,
     `Created:    ${j.createdAt}`,
     `Deadline:   ${j.deadline}`,

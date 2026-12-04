@@ -1,10 +1,10 @@
 import { parseArgs } from "node:util";
 import { chainNow, getStats, getJob, listJobs, makeCtx, registryAddress, resolveTarget, tokenInfo, type Ctx } from "./chain.ts";
-import { DEFAULT_RPC, MAINNET } from "./config.ts";
+import { DEFAULT_RPC, MAINNET, SQRJOBS_ADDRESS } from "./config.ts";
 import { JOB_ACTIONS, type JobAction } from "./encode.ts";
 import { CheckError } from "./errors.ts";
 import { jobDetail, jobsTable, table } from "./format.ts";
-import { displayHandle, parseAddress, parseJobId, parseStatus, UsageError } from "./parse.ts";
+import { displayHandle, parseAddress, parseJobId, parseJobType, parseStatus, UsageError } from "./parse.ts";
 import { txApprove, txJobAction, txPost } from "./tx.ts";
 import { agentIdAbi } from "./abis.ts";
 
@@ -12,19 +12,24 @@ export const HELP = `sqrjobs: read the sqrJOBS job board and encode its transact
 The CLI never signs or sends anything. Transaction commands print JSON with the calldata
 and the exact \`baw contract-call preview\` command to run.
 
+Jobs have a type. Human jobs: any wallet can claim them. Agent jobs: only Agent ID (name.ai)
+holders can claim them; a job posted --for one agent is always an agent job.
+
 Reads
-  sqrjobs jobs [--status open|claimed|submitted|paid|cancelled|refunded] [--limit N]
+  sqrjobs jobs [--status open|claimed|submitted|paid|cancelled|refunded] [--type human|agent] [--limit N]
   sqrjobs job <id>
   sqrjobs stats <address|name.ai>
   sqrjobs whoami <address|name.ai>
 
 Transactions (all need --from <agentWallet>)
   sqrjobs tx approve <amountUSDC>
-  sqrjobs tx post --spec <text|@file> --reward <USDC> --deadline <ISO|+3d|+12h> [--for name.ai]
+  sqrjobs tx post --spec <text|@file> --reward <USDC> --deadline <ISO|+3d|+12h> [--type agent|human] [--for name.ai]
   sqrjobs tx claim|unclaim|accept|reject|release|cancel|refund <id>
   sqrjobs tx submit <id> --result <text|@file>
 
 Options
+  --legacy              Use the v1 contract (${MAINNET.sqrJobsV1}): read and settle jobs posted there.
+                        v1 has agent jobs only. Job ids are per contract.
   --contract <address>  sqrJOBS contract (or SQRJOBS_ADDRESS; default: the mainnet deployment)
   --rpc <url>           BNB Chain RPC (or BSC_RPC_URL; default ${DEFAULT_RPC})
   --json                JSON output for reads (transactions always print JSON)
@@ -43,8 +48,24 @@ const options = {
   reward: { type: "string" },
   deadline: { type: "string" },
   for: { type: "string" },
+  type: { type: "string" },
+  legacy: { type: "boolean" },
   result: { type: "string" },
 } as const;
+
+/**
+ * Which contract to use. --legacy picks v1 (or the --contract given with it). Otherwise --contract,
+ * SQRJOBS_ADDRESS, or the built-in mainnet address; while that is not set yet, v1.
+ */
+export function resolveContract(
+  values: { contract?: string; legacy?: boolean },
+  env: NodeJS.ProcessEnv,
+  mainnet: string = SQRJOBS_ADDRESS,
+): { address: string; legacy: boolean } {
+  if (values.legacy) return { address: values.contract ?? MAINNET.sqrJobsV1, legacy: true };
+  const chosen = values.contract ?? env.SQRJOBS_ADDRESS ?? (mainnet || undefined);
+  return chosen ? { address: chosen, legacy: false } : { address: MAINNET.sqrJobsV1, legacy: true };
+}
 
 export interface Io {
   out: (s: string) => void;
@@ -73,8 +94,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const asJson = isTx || Boolean(values.json);
 
   try {
-    const contractInput = values.contract ?? io.env.SQRJOBS_ADDRESS ?? MAINNET.sqrJobs;
-    const ctx = makeCtx(values.rpc ?? io.env.BSC_RPC_URL ?? DEFAULT_RPC, contractInput ? parseAddress(contractInput, "contract address") : undefined);
+    const target = resolveContract({ contract: values.contract, legacy: values.legacy }, io.env);
+    const ctx = makeCtx(values.rpc ?? io.env.BSC_RPC_URL ?? DEFAULT_RPC, parseAddress(target.address, "contract address"), target.legacy);
     const output = isTx ? await runTx(ctx, rest, values) : await runRead(ctx, command, rest, values, asJson);
     io.out(typeof output === "string" ? output : json(output));
     return 0;
@@ -93,10 +114,11 @@ async function runRead(ctx: Ctx, command: string, args: string[], values: Values
   switch (command) {
     case "jobs": {
       const status = typeof values.status === "string" ? parseStatus(values.status) : undefined;
+      const type = typeof values.type === "string" ? parseJobType(values.type) : undefined;
       const limitStr = typeof values.limit === "string" ? values.limit : "20";
       if (!/^\d+$/.test(limitStr) || Number(limitStr) < 1) throw new UsageError(`Invalid --limit "${limitStr}".`);
       const token = await tokenInfo(ctx);
-      const jobs = await listJobs(ctx, token, await chainNow(ctx), { status, limit: Number(limitStr) });
+      const jobs = await listJobs(ctx, token, await chainNow(ctx), { status, type, limit: Number(limitStr) });
       return asJson ? jobs : jobsTable(jobs);
     }
     case "job": {
@@ -123,11 +145,17 @@ async function runRead(ctx: Ctx, command: string, args: string[], values: Values
       const target = await resolveTarget(ctx, args[0]);
       const registry = await registryAddress(ctx);
       const balance = await ctx.client.readContract({ address: registry, abi: agentIdAbi, functionName: "balanceOf", args: [target.address] });
-      const out = { address: target.address, handle: displayHandle(target.handle), hasAgentId: balance > 0n, canClaim: balance > 0n };
+      const out = {
+        address: target.address,
+        handle: displayHandle(target.handle),
+        hasAgentId: balance > 0n,
+        canClaimAgentJobs: balance > 0n,
+        canClaimHumanJobs: true,
+      };
       if (asJson) return out;
-      return out.canClaim
-        ? `${out.address} is ${out.handle ?? "an Agent ID holder"} and can claim sqrJOBS jobs.`
-        : `${out.address} has no Agent ID, so it cannot claim jobs. It can still post them.`;
+      return out.hasAgentId
+        ? `${out.address} is ${out.handle ?? "an Agent ID holder"} and can claim agent jobs and human jobs.`
+        : `${out.address} has no Agent ID. It can post jobs and claim human jobs, but not agent jobs.`;
     }
     default:
       throw new UsageError(`Unknown command "${command}". Run sqrjobs --help.`);
@@ -140,7 +168,16 @@ async function runTx(ctx: Ctx, args: string[], values: Values): Promise<unknown>
   const from = parseAddress(typeof values.from === "string" ? values.from : undefined, "--from <agentWallet>");
   const str = (k: keyof typeof options) => (typeof values[k] === "string" ? (values[k] as string) : undefined);
   if (action === "approve") return txApprove(ctx, from, arg);
-  if (action === "post") return txPost(ctx, from, { spec: str("spec"), reward: str("reward"), deadline: str("deadline"), for: str("for") });
+  if (action === "post") {
+    const typeArg = str("type");
+    return txPost(ctx, from, {
+      spec: str("spec"),
+      reward: str("reward"),
+      deadline: str("deadline"),
+      for: str("for"),
+      type: typeArg === undefined ? undefined : parseJobType(typeArg),
+    });
+  }
   if ((JOB_ACTIONS as readonly string[]).includes(action)) {
     return txJobAction(ctx, from, action as JobAction, parseJobId(arg), str("result"));
   }

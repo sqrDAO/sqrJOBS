@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { getAddress, isAddress, parseUnits, type Address } from "viem";
-import { MAX_DURATION_SECONDS, MIN_DURATION_SECONDS, STATUS_NAMES, type StatusName } from "./config.ts";
+import { JOB_TYPES, type JobType, MAX_DURATION_SECONDS, MIN_DURATION_SECONDS, STATUS_NAMES, type StatusName } from "./config.ts";
 
 /** A mistake in the command line. Printed as-is, exit code 2. */
 export class UsageError extends Error {
@@ -89,6 +89,19 @@ export function parseStatus(input: string): number {
     throw new UsageError(`Unknown status "${input}". Use one of: ${STATUS_NAMES.slice(1).map((n) => n.toLowerCase()).join(", ")}.`);
   }
   return i;
+}
+
+export function parseJobType(input: string): JobType {
+  const t = input.trim().toLowerCase();
+  if (!(JOB_TYPES as readonly string[]).includes(t)) {
+    throw new UsageError(`Unknown job type "${input}". Use human (any wallet can claim) or agent (Agent ID holders only).`);
+  }
+  return t as JobType;
+}
+
+/** The contract's `Kind` (0 agent, 1 human). v1 jobs have none and are agent jobs. */
+export function jobTypeName(kind: number | undefined): JobType {
+  return kind === 1 ? "human" : "agent";
 }
 
 export function statusName(status: number): StatusName {

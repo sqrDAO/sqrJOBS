@@ -12,13 +12,19 @@ describe("calldata encoding", () => {
     expect(d.functionName).toBe("approve");
     expect(d.args).toEqual([contract, 5n * 10n ** 18n]);
   });
-  it("postJob and postJobFor round-trip", () => {
+  it("postJob, postHumanJob and postJobFor round-trip", () => {
     const open = decodeFunctionData({ abi: sqrJobsAbi, data: encodePost("Summarise this", 10n, 1_800_000_000n) });
     expect(open.functionName).toBe("postJob");
     expect(open.args).toEqual(["Summarise this", 10n, 1_800_000_000n]);
-    const forAlice = decodeFunctionData({ abi: sqrJobsAbi, data: encodePost("Spec ✓", 10n, 1_800_000_000n, "alice") });
+    const forAlice = decodeFunctionData({ abi: sqrJobsAbi, data: encodePost("Spec ✓", 10n, 1_800_000_000n, { handle: "alice" }) });
     expect(forAlice.functionName).toBe("postJobFor");
     expect(forAlice.args).toEqual(["Spec ✓", 10n, 1_800_000_000n, "alice"]);
+    const agent = decodeFunctionData({ abi: sqrJobsAbi, data: encodePost("x", 1n, 2n, { type: "agent" }) });
+    expect(agent.functionName).toBe("postJob");
+    const human = decodeFunctionData({ abi: sqrJobsAbi, data: encodePost("Photograph the venue", 10n, 1_800_000_000n, { type: "human" }) });
+    expect(human.functionName).toBe("postHumanJob");
+    expect(human.args).toEqual(["Photograph the venue", 10n, 1_800_000_000n]);
+    expect(() => encodePost("x", 1n, 2n, { type: "human", handle: "alice" })).toThrow();
   });
   it("every job action round-trips", () => {
     for (const action of JOB_ACTIONS) {

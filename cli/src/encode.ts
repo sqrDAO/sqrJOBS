@@ -1,6 +1,6 @@
 import { encodeFunctionData, type Address, type Hex } from "viem";
 import { erc20Abi, sqrJobsAbi } from "./abis.ts";
-import { BINANCE_CHAIN_ID } from "./config.ts";
+import { BINANCE_CHAIN_ID, type JobType } from "./config.ts";
 
 export type JobAction = "claim" | "unclaim" | "submit" | "accept" | "reject" | "release" | "cancel" | "refund";
 export const JOB_ACTIONS: readonly JobAction[] = ["claim", "unclaim", "submit", "accept", "reject", "release", "cancel", "refund"];
@@ -17,10 +17,17 @@ export function encodeApprove(spender: Address, amount: bigint): Hex {
   return encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [spender, amount] });
 }
 
-/** `handle` is without ".ai"; when given, encodes postJobFor. */
-export function encodePost(spec: string, reward: bigint, deadline: bigint, handle?: string): Hex {
-  if (handle) {
-    return encodeFunctionData({ abi: sqrJobsAbi, functionName: "postJobFor", args: [spec, reward, deadline, handle] });
+/**
+ * `postHumanJob` for a human job, `postJobFor` when `handle` (without ".ai") is given, else `postJob`
+ * (an agent job). A job for one handle is always an agent job.
+ */
+export function encodePost(spec: string, reward: bigint, deadline: bigint, opts: { handle?: string; type?: JobType } = {}): Hex {
+  if (opts.type === "human") {
+    if (opts.handle) throw new Error("a job for one agent is always an agent job");
+    return encodeFunctionData({ abi: sqrJobsAbi, functionName: "postHumanJob", args: [spec, reward, deadline] });
+  }
+  if (opts.handle) {
+    return encodeFunctionData({ abi: sqrJobsAbi, functionName: "postJobFor", args: [spec, reward, deadline, opts.handle] });
   }
   return encodeFunctionData({ abi: sqrJobsAbi, functionName: "postJob", args: [spec, reward, deadline] });
 }

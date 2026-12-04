@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { checkDeadlineWindow, normalizeHandle, parseAmount, parseDeadline, parseStatus, readTextArg, UsageError } from "../src/parse.ts";
+import { resolveContract } from "../src/cli.ts";
+import { MAINNET } from "../src/config.ts";
+import {
+  checkDeadlineWindow,
+  jobTypeName,
+  normalizeHandle,
+  parseAmount,
+  parseDeadline,
+  parseJobType,
+  parseStatus,
+  readTextArg,
+  UsageError,
+} from "../src/parse.ts";
 
 describe("parseAmount", () => {
   it("parses whole and fractional amounts into base units", () => {
@@ -67,5 +79,35 @@ describe("parseStatus / readTextArg", () => {
     expect(readTextArg("@spec.md", "spec", () => "from file\n")).toBe("from file");
     expect(() => readTextArg("@missing", "spec", () => { throw new Error("ENOENT"); })).toThrow(/Cannot read/);
     expect(() => readTextArg("  ", "spec")).toThrow(/empty/);
+  });
+});
+
+describe("job types", () => {
+  it("parses --type", () => {
+    expect(parseJobType("human")).toBe("human");
+    expect(parseJobType(" Agent ")).toBe("agent");
+    expect(() => parseJobType("people")).toThrow(UsageError);
+  });
+  it("names the contract's Kind; v1 jobs have none and are agent jobs", () => {
+    expect(jobTypeName(0)).toBe("agent");
+    expect(jobTypeName(1)).toBe("human");
+    expect(jobTypeName(undefined)).toBe("agent");
+  });
+});
+
+describe("resolveContract", () => {
+  const NEW = "0x00000000000000000000000000000000000000c2";
+  const OTHER = "0x00000000000000000000000000000000000000c3";
+  it("uses the new mainnet contract by default, and v1 with --legacy", () => {
+    expect(resolveContract({}, {}, NEW)).toEqual({ address: NEW, legacy: false });
+    expect(resolveContract({ legacy: true }, {}, NEW)).toEqual({ address: MAINNET.sqrJobsV1, legacy: true });
+  });
+  it("falls back to v1 while the new address is not set", () => {
+    expect(resolveContract({}, {}, "")).toEqual({ address: MAINNET.sqrJobsV1, legacy: true });
+  });
+  it("lets --contract and SQRJOBS_ADDRESS override", () => {
+    expect(resolveContract({ contract: OTHER }, { SQRJOBS_ADDRESS: NEW }, "")).toEqual({ address: OTHER, legacy: false });
+    expect(resolveContract({}, { SQRJOBS_ADDRESS: OTHER }, NEW)).toEqual({ address: OTHER, legacy: false });
+    expect(resolveContract({ contract: OTHER, legacy: true }, {}, NEW)).toEqual({ address: OTHER, legacy: true });
   });
 });
