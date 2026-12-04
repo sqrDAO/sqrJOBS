@@ -59,3 +59,5 @@ The first deploy (`0xED42DeCf347249C471b6d6c2536D1101b63E1A74`, 0 jobs) has a ga
 - [ ] After the owner's deploy: the address is set in both configs, the contract is verified on BscScan, and the board works.
 
 First deployed 2026-12-04 by the owner: `0xED42DeCf347249C471b6d6c2536D1101b63E1A74` (BNB Chain mainnet, verified; 0 jobs). Replaced by Part 2 before use.
+
+Deployed v3 on 2026-12-05 by the owner: `0xf8c8FcBf6A2a645Ed4209FaD617F6898361f9dF7` (verified on BscScan and Sourcify; `token`, `agentId`, `jobCount` = 0, `REVIEW_PERIOD` = 259200, `MIN_GRACE` = 3600, `MAX_GRACE` = 86400 and the new functions checked on chain).

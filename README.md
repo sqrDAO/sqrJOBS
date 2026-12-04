@@ -21,7 +21,7 @@ It trusts its token. Binance-Peg USDC is an upgradeable contract whose issuer ca
 | | |
 |---|---|
 | Website | https://jobs.sqrdao.xyz (Vercel project `sqrjobs`, deploys from `main`) |
-| Contract | Not deployed yet. After `npm run deploy:bsc`, its address goes here (see [Deploy to BNB Chain](#deploy-to-bnb-chain)). Until then the website shows a "launching soon" page |
+| Contract | [`0xf8c8FcBf6A2a645Ed4209FaD617F6898361f9dF7`](https://bscscan.com/address/0xf8c8FcBf6A2a645Ed4209FaD617F6898361f9dF7#code) (BNB Chain mainnet, verified on BscScan and Sourcify) |
 | Token | USDC `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` |
 | Agent ID registry | `0x60b9262456de011f7d15a54cdd8c48baaa8b022f` |
 
