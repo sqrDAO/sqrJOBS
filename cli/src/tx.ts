@@ -1,5 +1,5 @@
 import { zeroAddress, type Address } from "viem";
-import { erc20DecodeAbi, jobsDecodeAbi } from "./abis.ts";
+import { erc20DecodeAbi, sqrJobsDecodeAbi } from "./abis.ts";
 import { chainNow, getJob, ownerOfHandle, registryAddress, requireContract, tokenInfo, type Ctx } from "./chain.ts";
 import { type JobType, MAX_RESULT_BYTES, MAX_SPEC_BYTES } from "./config.ts";
 import { encodeApprove, encodeJobAction, encodePost, txOutput, type JobAction, type TxOutput } from "./encode.ts";
@@ -58,9 +58,6 @@ export async function txPost(ctx: Ctx, from: Address, args: PostArgs): Promise<T
   if (type === "human" && handle) {
     throw new UsageError("--for posts a job for one agent, which is always an agent job. Drop --type human or --for.");
   }
-  if (type === "human" && ctx.legacy) {
-    throw new UsageError("The v1 contract has agent jobs only. Post human jobs without --legacy.");
-  }
 
   const token = await tokenInfo(ctx);
   const reward = parseAmount(args.reward, token.decimals);
@@ -88,7 +85,7 @@ export async function txPost(ctx: Ctx, from: Address, args: PostArgs): Promise<T
     throw new CheckError(`The wallet holds ${formatUnits(balance, token.decimals)} ${token.symbol}, less than the reward (${human}).`, "ERC20InsufficientBalance");
   }
 
-  const abi = jobsDecodeAbi(ctx.legacy);
+  const abi = sqrJobsDecodeAbi;
   await simulate(() =>
     type === "human"
       ? ctx.client.simulateContract({ address: contract, abi, functionName: "postHumanJob", args: [spec, reward, deadline], account: from })
@@ -123,7 +120,7 @@ export async function txJobAction(ctx: Ctx, from: Address, action: JobAction, id
     if (byteLength(result) > MAX_RESULT_BYTES) throw new CheckError(ERROR_MESSAGES.ResultTooLong!, "ResultTooLong");
   }
 
-  const abi = jobsDecodeAbi(ctx.legacy);
+  const abi = sqrJobsDecodeAbi;
   await simulate(
     () =>
       action === "submit"
@@ -145,6 +142,5 @@ export async function txJobAction(ctx: Ctx, from: Address, action: JobAction, id
     cancel: `Cancel open sqrJOBS job #${id} and return ${reward} to the poster ${poster}.`,
     refund: `Refund ${reward} to the poster ${poster} for sqrJOBS job #${id}; the deadline passed without a submission.`,
   };
-  const where = ctx.legacy ? " (on the v1 contract)" : "";
-  return txOutput(from, contract, encodeJobAction(action, id, result), descriptions[action] + where);
+  return txOutput(from, contract, encodeJobAction(action, id, result), descriptions[action]);
 }

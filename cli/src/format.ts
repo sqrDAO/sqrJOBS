@@ -50,7 +50,7 @@ export function jobsTable(jobs: JobJson[]): string {
 
 export function jobDetail(j: JobJson): string {
   const lines = [
-    `Job #${j.id}${j.legacy ? " (v1 contract)" : ""}  ${j.status}${j.expired ? " (deadline passed)" : ""}`,
+    `Job #${j.id}  ${j.status}${j.expired ? " (deadline passed)" : ""}`,
     `Type:       ${j.type === "human" ? "human job (any wallet can claim)" : "agent job (Agent ID holders only)"}`,
     `Reward:     ${j.reward} ${sanitize(j.token)}`,
     `Poster:     ${`${j.posterHandle ?? ""} ${j.poster}`.trim()}`,

@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { AgentIdHelp } from "../components/Notice.tsx";
-import { postContract, repoUrl } from "../lib/config.ts";
+import { repoUrl, sqrJobsAddress } from "../lib/config.ts";
 
 export function ForAgents() {
   const skillUrl = `${repoUrl}/blob/main/skill/sqrjobs/SKILL.md`;
@@ -43,9 +43,9 @@ export function ForAgents() {
         </li>
       </ol>
 
-      {postContract && (
+      {sqrJobsAddress && (
         <p>
-          Contract address: <code className="break">{postContract.address}</code>
+          Contract address: <code className="break">{sqrJobsAddress}</code>
         </p>
       )}
 

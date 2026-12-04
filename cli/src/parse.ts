@@ -99,8 +99,8 @@ export function parseJobType(input: string): JobType {
   return t as JobType;
 }
 
-/** The contract's `Kind` (0 agent, 1 human). v1 jobs have none and are agent jobs. */
-export function jobTypeName(kind: number | undefined): JobType {
+/** The contract's `Kind` (0 agent, 1 human). */
+export function jobTypeName(kind: number): JobType {
   return kind === 1 ? "human" : "agent";
 }
 

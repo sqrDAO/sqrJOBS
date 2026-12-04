@@ -59,22 +59,3 @@ export function nextPage(total: number, loaded: number, pageSize: number): { fro
   return { from: remaining - count, count };
 }
 
-/**
- * The `getJobs` windows for the next page across several contracts, read in order: the newest jobs
- * of the first contract, and once it is exhausted, the next one. `sources[i].loaded` jobs (the newest)
- * of each contract are already in memory. Returns an empty list when everything is loaded.
- */
-export function nextWindows(
-  sources: { total: number; loaded: number }[],
-  pageSize: number,
-): { source: number; from: number; count: number }[] {
-  const out: { source: number; from: number; count: number }[] = [];
-  let left = pageSize;
-  for (let i = 0; i < sources.length && left > 0; i++) {
-    const page = nextPage(sources[i].total, sources[i].loaded, left);
-    if (!page) continue;
-    out.push({ source: i, ...page });
-    left -= page.count;
-  }
-  return out;
-}

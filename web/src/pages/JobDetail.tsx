@@ -13,12 +13,12 @@ import {
   claimBlockerText,
   reviewEndsAt,
 } from "../lib/actions.ts";
-import { abiFor } from "../lib/abis.ts";
+import { sqrJobsAbi } from "../lib/abis.ts";
 import { fetchBarred, fetchJob } from "../lib/api.ts";
-import { contractFor } from "../lib/config.ts";
+import { sqrJobsAddress } from "../lib/config.ts";
 import { friendlyError } from "../lib/errors.ts";
 import { formatAmount, formatDateTime, formatDuration, relativeTime } from "../lib/format.ts";
-import { type Job, jobLabel, Kind, parseJobRef, Status, ZERO_ADDRESS } from "../lib/types.ts";
+import { type Job, Kind, Status, ZERO_ADDRESS } from "../lib/types.ts";
 import { useAsync } from "../lib/useAsync.ts";
 import { useChain, useNow, useWallet } from "../wallet/context.ts";
 
@@ -43,21 +43,18 @@ function TextOrLink({ text }: { text: string }) {
 
 export function JobDetail() {
   const { id: idParam } = useParams();
-  const ref = parseJobRef(idParam);
-  // The contract the job lives on: every read and every action goes there.
-  const contract = ref ? contractFor(ref.source) : null;
-  const id = contract && ref ? ref.id : null;
+  const id = idParam && /^\d+$/.test(idParam) ? BigInt(idParam) : null;
   const chainState = useChain();
   const w = useWallet();
   const now = useNow(1000);
 
   const [jobState, reloadJob] = useAsync<Job>(
-    contract && id !== null ? () => fetchJob(contract, id) : null,
-    [contract, id],
+    sqrJobsAddress && id !== null ? () => fetchJob(sqrJobsAddress!, id) : null,
+    [id],
   );
   const [barredState, reloadBarred] = useAsync<boolean>(
-    contract && id !== null && w.account ? () => fetchBarred(contract, id, w.account!) : null,
-    [contract, id, w.account],
+    sqrJobsAddress && id !== null && w.account ? () => fetchBarred(sqrJobsAddress!, id, w.account!) : null,
+    [id, w.account],
   );
 
   const [busy, setBusy] = useState<ActionName | null>(null);
@@ -66,7 +63,7 @@ export function JobDetail() {
   const [dialog, setDialog] = useState<"submit" | "reject" | null>(null);
   const [result, setResult] = useState("");
 
-  if (id === null || !contract) return <NotFoundJob />;
+  if (id === null) return <NotFoundJob />;
   if (jobState.status === "loading" || chainState.status !== "ready") {
     return (
       <p className="muted" role="status">
@@ -93,12 +90,12 @@ export function JobDetail() {
   const { role, actions, claimBlocker } = availableActions(job, viewer, now);
 
   async function run(action: ActionName, args: readonly unknown[] = [job.id]) {
-    if (!contract) return;
+    if (!sqrJobsAddress) return;
     setBusy(action);
     setTxError(null);
     setDone(null);
     try {
-      await w.write({ address: contract.address, abi: abiFor(contract), functionName: action, args });
+      await w.write({ address: sqrJobsAddress, abi: sqrJobsAbi, functionName: action, args });
       setDone(DONE_TEXT[action]);
       setDialog(null);
       setResult("");
@@ -125,12 +122,12 @@ export function JobDetail() {
   return (
     <article className="detail" aria-labelledby="job-title">
       <p className="crumbs">
-        <Link to="/">Jobs</Link> <span aria-hidden="true">/</span> <span>{jobLabel(job)}</span>
+        <Link to="/">Jobs</Link> <span aria-hidden="true">/</span> <span>#{job.id.toString()}</span>
       </p>
 
       <header className="detail__head">
         <div className="detail__title-row">
-          <h1 id="job-title">Job {jobLabel(job)}</h1>
+          <h1 id="job-title">Job #{job.id.toString()}</h1>
           <StatusBadge status={job.status} />
           <KindTag kind={job.kind} />
         </div>
@@ -140,7 +137,6 @@ export function JobDetail() {
             : job.assignee !== ZERO_ADDRESS
               ? "Agent job, posted for one agent by name."
               : "Agent job: only a wallet with an Agent ID (name.ai) can claim it."}
-          {contract.legacy && " Posted on the first sqrJOBS contract (v1); it can still be settled here."}
         </p>
         <p className="detail__reward">
           <span className="reward">{formatAmount(job.reward, decimals)}</span> <span className="unit">{symbol}</span>

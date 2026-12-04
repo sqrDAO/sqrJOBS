@@ -37,4 +37,4 @@ calldata when it would fail.
 | `EmptyResult` / `ResultTooLong` | The result is empty or over 1000 bytes. |
 | `ERC20InsufficientAllowance` | Approve the exact reward with `sqrjobs tx approve` before posting. |
 | `ERC20InsufficientBalance` | The wallet does not hold enough USDC. |
-| `Usage` | The command line was wrong (exit code 2), for example `--type human` with `--for`, or a human job on the v1 contract (`--legacy`). |
+| `Usage` | The command line was wrong (exit code 2), for example `--type human` with `--for`, or no contract address configured yet. |

@@ -1,5 +1,5 @@
 import { createPublicClient, formatUnits, http, zeroAddress, type Address, type PublicClient } from "viem";
-import { agentIdAbi, erc20Abi, jobsAbi } from "./abis.ts";
+import { agentIdAbi, erc20Abi, sqrJobsAbi } from "./abis.ts";
 import { type JobType, MAINNET, REVIEW_PERIOD_SECONDS, type StatusName } from "./config.ts";
 import { explainError } from "./errors.ts";
 import { displayHandle, jobTypeName, looksLikeHandle, normalizeHandle, parseAddress, statusName, UsageError } from "./parse.ts";
@@ -7,8 +7,6 @@ import { displayHandle, jobTypeName, looksLikeHandle, normalizeHandle, parseAddr
 export interface Ctx {
   client: PublicClient;
   contract?: Address;
-  /** The contract is v1: agent jobs only, and the v1 ABI. */
-  legacy: boolean;
 }
 
 export interface TokenInfo {
@@ -17,8 +15,8 @@ export interface TokenInfo {
   symbol: string;
 }
 
-export function makeCtx(rpc: string, contract?: Address, legacy = false): Ctx {
-  return { client: createPublicClient({ transport: http(rpc) }), contract, legacy };
+export function makeCtx(rpc: string, contract?: Address): Ctx {
+  return { client: createPublicClient({ transport: http(rpc) }), contract };
 }
 
 /** Latest block timestamp. Deadlines are judged by chain time, not the local clock. */
@@ -28,12 +26,16 @@ export async function chainNow(ctx: Ctx): Promise<number> {
 }
 
 export function requireContract(ctx: Ctx): Address {
-  if (!ctx.contract) throw new UsageError("No sqrJOBS contract address. Pass --contract <address> or set SQRJOBS_ADDRESS.");
+  if (!ctx.contract) {
+    throw new UsageError(
+      "No sqrJOBS contract address is configured: the contract is not deployed yet. Pass --contract <address> or set SQRJOBS_ADDRESS.",
+    );
+  }
   return ctx.contract;
 }
 
 export async function tokenInfo(ctx: Ctx): Promise<TokenInfo> {
-  const address = await ctx.client.readContract({ address: requireContract(ctx), abi: jobsAbi(ctx.legacy), functionName: "token" });
+  const address = await ctx.client.readContract({ address: requireContract(ctx), abi: sqrJobsAbi, functionName: "token" });
   const [decimals, symbol] = await Promise.all([
     ctx.client.readContract({ address, abi: erc20Abi, functionName: "decimals" }),
     ctx.client.readContract({ address, abi: erc20Abi, functionName: "symbol" }).catch(() => "USDC"),
@@ -44,7 +46,7 @@ export async function tokenInfo(ctx: Ctx): Promise<TokenInfo> {
 /** The Agent ID registry: the one SqrJobs was deployed with, or the mainnet one when no contract is set. */
 export async function registryAddress(ctx: Ctx): Promise<Address> {
   if (!ctx.contract) return MAINNET.agentIdRegistry;
-  return ctx.client.readContract({ address: ctx.contract, abi: jobsAbi(ctx.legacy), functionName: "agentId" });
+  return ctx.client.readContract({ address: ctx.contract, abi: sqrJobsAbi, functionName: "agentId" });
 }
 
 export async function handleOf(ctx: Ctx, registry: Address, who: Address): Promise<string> {
@@ -77,15 +79,13 @@ export async function resolveTarget(ctx: Ctx, input: string | undefined): Promis
 type RawJobView = Awaited<ReturnType<typeof readJob>>;
 
 function readJob(ctx: Ctx, id: bigint) {
-  return ctx.client.readContract({ address: requireContract(ctx), abi: jobsAbi(ctx.legacy), functionName: "getJob", args: [id] });
+  return ctx.client.readContract({ address: requireContract(ctx), abi: sqrJobsAbi, functionName: "getJob", args: [id] });
 }
 
 export interface JobJson {
   id: number;
   /** human: any wallet can claim it. agent: Agent ID holders only. */
   type: JobType;
-  /** True for a job on the v1 contract (pass --legacy to act on it). */
-  legacy: boolean;
   status: StatusName;
   reward: string;
   rewardRaw: string;
@@ -108,12 +108,11 @@ export interface JobJson {
 const iso = (s: bigint) => new Date(Number(s) * 1000).toISOString();
 const orNull = (a: Address) => (a === zeroAddress ? null : a);
 
-export function toJobJson(v: RawJobView, token: TokenInfo, nowSeconds: number, legacy = false): JobJson {
-  const j = v.job as RawJobView["job"] & { kind?: number };
+export function toJobJson(v: RawJobView, token: TokenInfo, nowSeconds: number): JobJson {
+  const j = v.job;
   return {
     id: Number(v.id),
-    type: legacy ? "agent" : jobTypeName(j.kind),
-    legacy,
+    type: jobTypeName(j.kind),
     status: statusName(j.status),
     reward: formatUnits(j.reward, token.decimals),
     rewardRaw: j.reward.toString(),
@@ -136,7 +135,7 @@ export function toJobJson(v: RawJobView, token: TokenInfo, nowSeconds: number, l
 
 export async function getJob(ctx: Ctx, id: bigint, token: TokenInfo, nowSeconds: number): Promise<JobJson> {
   try {
-    return toJobJson(await readJob(ctx, id), token, nowSeconds, ctx.legacy);
+    return toJobJson(await readJob(ctx, id), token, nowSeconds);
   } catch (err) {
     throw explainError(err);
   }
@@ -150,16 +149,16 @@ export async function listJobs(
   opts: { status?: number; type?: JobType; limit: number },
 ): Promise<JobJson[]> {
   const address = requireContract(ctx);
-  const count = await ctx.client.readContract({ address, abi: jobsAbi(ctx.legacy), functionName: "jobCount" });
+  const count = await ctx.client.readContract({ address, abi: sqrJobsAbi, functionName: "jobCount" });
   const page = 50n;
   const out: JobJson[] = [];
   let end = count;
   while (end > 0n && out.length < opts.limit) {
     const from = end > page ? end - page : 0n;
-    const views = await ctx.client.readContract({ address, abi: jobsAbi(ctx.legacy), functionName: "getJobs", args: [from, end - from] });
+    const views = await ctx.client.readContract({ address, abi: sqrJobsAbi, functionName: "getJobs", args: [from, end - from] });
     for (const v of [...views].reverse()) {
       if (opts.status !== undefined && v.job.status !== opts.status) continue;
-      const job = toJobJson(v, token, nowSeconds, ctx.legacy);
+      const job = toJobJson(v, token, nowSeconds);
       if (opts.type !== undefined && job.type !== opts.type) continue;
       out.push(job);
       if (out.length >= opts.limit) break;
@@ -172,7 +171,7 @@ export async function listJobs(
 export async function getStats(ctx: Ctx, who: Address) {
   const [posted, paidOut, rejectionsGiven, completed, rejected] = await ctx.client.readContract({
     address: requireContract(ctx),
-    abi: jobsAbi(ctx.legacy),
+    abi: sqrJobsAbi,
     functionName: "stats",
     args: [who],
   });

@@ -3,15 +3,8 @@ import { Link } from "react-router";
 import { JobCard } from "../components/JobCard.tsx";
 import { Notice } from "../components/Notice.tsx";
 import { fetchJobCount, fetchJobs } from "../lib/api.ts";
-import {
-  filterJobs,
-  KIND_FILTERS,
-  type KindFilter,
-  nextWindows,
-  STATUS_FILTERS,
-  type StatusFilter,
-} from "../lib/board.ts";
-import { contracts } from "../lib/config.ts";
+import { filterJobs, KIND_FILTERS, type KindFilter, nextPage, STATUS_FILTERS, type StatusFilter } from "../lib/board.ts";
+import { sqrJobsAddress } from "../lib/config.ts";
 import type { Job } from "../lib/types.ts";
 import { useChain, useNow, useWallet } from "../wallet/context.ts";
 
@@ -21,9 +14,7 @@ export function Board() {
   const chainState = useChain();
   const w = useWallet();
   const now = useNow(30_000);
-  // Job counts per contract, in the order of `contracts` (newest contract first).
-  const [totals, setTotals] = useState<number[] | null>(null);
-  const [loadedCounts, setLoadedCounts] = useState<number[]>(() => contracts.map(() => 0));
+  const [total, setTotal] = useState<number | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -31,26 +22,18 @@ export function Board() {
   const [kind, setKind] = useState<KindFilter>("all");
   const [mine, setMine] = useState(false);
 
-  const loadMore = useCallback(async (known: number[], loaded: number[]) => {
-    const windows = nextWindows(
-      known.map((total, i) => ({ total, loaded: loaded[i] })),
-      PAGE_SIZE,
-    );
-    if (windows.length === 0) {
-      // Nothing (more) to fetch, for example when no contract has jobs yet.
+  const loadMore = useCallback(async (known: number, loaded: number) => {
+    if (!sqrJobsAddress) return;
+    const page = nextPage(known, loaded, PAGE_SIZE);
+    if (!page) {
+      // Nothing (more) to fetch, for example when the contract has no jobs yet.
       setLoading(false);
       return;
     }
     setLoading(true);
     try {
-      const pages = await Promise.all(windows.map((win) => fetchJobs(contracts[win.source], win.from, win.count)));
-      const newestFirst = pages.flatMap((p) => p.reverse());
+      const newestFirst = (await fetchJobs(sqrJobsAddress, page.from, page.count)).reverse();
       setJobs((prev) => [...prev, ...newestFirst]);
-      setLoadedCounts(() => {
-        const next = [...loaded];
-        for (const win of windows) next[win.source] += win.count;
-        return next;
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -59,16 +42,13 @@ export function Board() {
   }, []);
 
   useEffect(() => {
-    if (contracts.length === 0) return;
+    if (!sqrJobsAddress) return;
     let cancelled = false;
-    Promise.all(contracts.map(fetchJobCount))
-      .then((counts) => {
+    fetchJobCount(sqrJobsAddress)
+      .then((count) => {
         if (cancelled) return;
-        setTotals(counts);
-        return loadMore(
-          counts,
-          counts.map(() => 0),
-        );
+        setTotal(count);
+        return loadMore(count, 0);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -81,7 +61,6 @@ export function Board() {
     };
   }, [loadMore]);
 
-  const total = totals === null ? null : totals.reduce((a, b) => a + b, 0);
   const meta = chainState.status === "ready" ? chainState.meta : null;
   const mineActive = mine && w.account !== null;
   const shown = filterJobs(jobs, filter, mineActive ? w.account : null, kind);
@@ -170,7 +149,7 @@ export function Board() {
         {meta && shown.length > 0 && (
           <ul className="job-list" aria-live="polite">
             {shown.map((j) => (
-              <JobCard key={`${j.source}-${j.id}`} job={j} decimals={meta.decimals} symbol={meta.symbol} now={now} />
+              <JobCard key={j.id.toString()} job={j} decimals={meta.decimals} symbol={meta.symbol} now={now} />
             ))}
           </ul>
         )}
@@ -194,7 +173,7 @@ export function Board() {
             </p>
           ) : (
             more && (
-              <button type="button" className="btn btn--secondary" onClick={() => totals && loadMore(totals, loadedCounts)}>
+              <button type="button" className="btn btn--secondary" onClick={() => loadMore(total, jobs.length)}>
                 Load older jobs ({total - jobs.length} more)
               </button>
             )

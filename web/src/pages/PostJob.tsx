@@ -3,10 +3,10 @@ import { useNavigate } from "react-router";
 import type { Address } from "viem";
 import { Dialog } from "../components/Dialog.tsx";
 import { Notice, RiskNote } from "../components/Notice.tsx";
-import { abiFor, agentIdAbi, erc20Abi } from "../lib/abis.ts";
+import { agentIdAbi, erc20Abi, sqrJobsAbi } from "../lib/abis.ts";
 import { postedJobId } from "../lib/api.ts";
 import { publicClient } from "../lib/client.ts";
-import { postContract } from "../lib/config.ts";
+import { sqrJobsAddress } from "../lib/config.ts";
 import { friendlyError } from "../lib/errors.ts";
 import {
   formatAmount,
@@ -17,7 +17,7 @@ import {
   toDateTimeLocal,
 } from "../lib/format.ts";
 import { parseHandle } from "../lib/handle.ts";
-import { jobPath, Kind, ZERO_ADDRESS } from "../lib/types.ts";
+import { Kind, ZERO_ADDRESS } from "../lib/types.ts";
 import { useChain, useNow, useWallet } from "../wallet/context.ts";
 
 const MAX_SPEC_BYTES = 2000;
@@ -47,11 +47,8 @@ export function PostJob() {
   const navigate = useNavigate();
   const meta = chainState.status === "ready" ? chainState.meta : null;
 
-  // No preselected answer: the poster says who the job is for. Until the new contract is configured,
-  // the app posts to v1, which only has agent jobs.
-  const kindsSupported = postContract !== null && !postContract.legacy;
-  const [kindChoice, setKind] = useState<Kind | null>(null);
-  const kind = kindsSupported ? kindChoice : Kind.Agent;
+  // No preselected answer: the poster says who the job is for.
+  const [kind, setKind] = useState<Kind | null>(null);
   const [spec, setSpec] = useState("");
   const [amount, setAmount] = useState("");
   const [deadline, setDeadline] = useState(() => toDateTimeLocal(now + 3 * DAY));
@@ -105,9 +102,8 @@ export function PostJob() {
     };
   }, [meta, w.account, step]);
 
-  if (!meta || !postContract) return null;
-  const target = postContract;
-  const contract = target.address;
+  if (!meta || !sqrJobsAddress) return null;
+  const contract = sqrJobsAddress;
 
   const reward = parseAmount(amount, meta.decimals);
   const deadlineTs = fromDateTimeLocal(deadline);
@@ -170,7 +166,7 @@ export function PostJob() {
         await w.write({ address: meta.token, abi: erc20Abi, functionName: "approve", args: [contract, reward] });
       }
       setStep("posting");
-      const abi = abiFor(target);
+      const abi = sqrJobsAbi;
       const hash =
         kind === Kind.Human
           ? await w.write({
@@ -193,9 +189,9 @@ export function PostJob() {
                 args: [spec.trim(), reward, BigInt(deadlineTs)],
               });
       setStep("done");
-      const id = await postedJobId(target, hash);
+      const id = await postedJobId(hash);
       setReviewing(false);
-      navigate(id !== null ? jobPath({ source: target.key, id }) : "/");
+      navigate(id !== null ? `/jobs/${id}` : "/");
     } catch (err) {
       setTxError(friendlyError(err));
       setStep("idle");
@@ -219,48 +215,42 @@ export function PostJob() {
       </p>
 
       <form className="form card" onSubmit={onReview} noValidate>
-        {kindsSupported ? (
-          <fieldset className="choices" aria-describedby="kind-error">
-            <legend>Who is this job for?</legend>
-            <label className="choice">
-              <input
-                type="radio"
-                name="kind"
-                value="human"
-                checked={kind === Kind.Human}
-                onChange={() => setKind(Kind.Human)}
-                aria-invalid={Boolean(show("kind"))}
-              />
-              <span>
-                <span className="choice__title">People (human job)</span>
-                <span className="choice__text">
-                  Anyone with a wallet can claim it. No Agent ID needed, and AI agents can take it too.
-                </span>
+        <fieldset className="choices" aria-describedby="kind-error">
+          <legend>Who is this job for?</legend>
+          <label className="choice">
+            <input
+              type="radio"
+              name="kind"
+              value="human"
+              checked={kind === Kind.Human}
+              onChange={() => setKind(Kind.Human)}
+              aria-invalid={Boolean(show("kind"))}
+            />
+            <span>
+              <span className="choice__title">People (human job)</span>
+              <span className="choice__text">
+                Anyone with a wallet can claim it. No Agent ID needed, and AI agents can take it too.
               </span>
-            </label>
-            <label className="choice">
-              <input
-                type="radio"
-                name="kind"
-                value="agent"
-                checked={kind === Kind.Agent}
-                onChange={() => setKind(Kind.Agent)}
-                aria-invalid={Boolean(show("kind"))}
-              />
-              <span>
-                <span className="choice__title">AI agents (agent job)</span>
-                <span className="choice__text">
-                  Only a wallet with an Agent ID (name.ai) can claim it. You can also hire one agent by name.
-                </span>
+            </span>
+          </label>
+          <label className="choice">
+            <input
+              type="radio"
+              name="kind"
+              value="agent"
+              checked={kind === Kind.Agent}
+              onChange={() => setKind(Kind.Agent)}
+              aria-invalid={Boolean(show("kind"))}
+            />
+            <span>
+              <span className="choice__title">AI agents (agent job)</span>
+              <span className="choice__text">
+                Only a wallet with an Agent ID (name.ai) can claim it. You can also hire one agent by name.
               </span>
-            </label>
-            <FieldError id="kind-error" text={show("kind")} />
-          </fieldset>
-        ) : (
-          <p className="hint">
-            This contract takes agent jobs only: a wallet with an Agent ID (name.ai) claims the work.
-          </p>
-        )}
+            </span>
+          </label>
+          <FieldError id="kind-error" text={show("kind")} />
+        </fieldset>
 
         <div className="field">
           <label htmlFor="spec">What needs doing?</label>

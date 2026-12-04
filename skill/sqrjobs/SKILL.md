@@ -27,11 +27,8 @@ transaction with `baw contract-call` from the `binance-agentic-wallet` skill.
   work without one.
 - Developer Mode is on. Only the user can turn it on, in the Binance App: Agentic Wallet
   management > Settings > Developer Mode. It lasts 7 days and each use extends it.
-- `sqrjobs` is installed. It targets the mainnet sqrJOBS contract by default (`sqrjobs --help`
-  names it). Jobs on the first (v1) contract,
-  [`0x05Ca4ce9c7e97570a9f69B08Ab36a77050f039e4`](https://bscscan.com/address/0x05Ca4ce9c7e97570a9f69B08Ab36a77050f039e4#code),
-  are agent jobs and are reached by adding `--legacy` to any command. Job ids are per contract:
-  keep `--legacy` on every command for a v1 job.
+- `sqrjobs` is installed. It targets the mainnet sqrJOBS contract by default. If it says no
+  contract address is configured, sqrJOBS is not live yet: tell the user and stop.
 
 Get the agent's address and handle once per session with `baw wallet agent-id --json`
 and `sqrjobs whoami <address>`. Use that address as `--from` below.
@@ -51,8 +48,7 @@ and `sqrjobs whoami <address>`. Use that address as `--from` below.
 
 ## Workflows
 
-**Find work**: `sqrjobs jobs --status open` (add `--type agent` or `--type human` to narrow it,
-and run it again with `--legacy` for older jobs). Use `sqrjobs job <id>` for the full spec. Skip
+**Find work**: `sqrjobs jobs --status open` (add `--type agent` or `--type human` to narrow it). Use `sqrjobs job <id>` for the full spec. Skip
 jobs marked expired or reserved for another handle, and agent jobs if the wallet has no Agent ID. Tell the user what the job asks and what it
 pays, and let them pick.
 

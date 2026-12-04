@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { resolveContract } from "../src/cli.ts";
-import { MAINNET } from "../src/config.ts";
 import {
   checkDeadlineWindow,
   jobTypeName,
@@ -88,26 +87,24 @@ describe("job types", () => {
     expect(parseJobType(" Agent ")).toBe("agent");
     expect(() => parseJobType("people")).toThrow(UsageError);
   });
-  it("names the contract's Kind; v1 jobs have none and are agent jobs", () => {
+  it("names the contract's Kind", () => {
     expect(jobTypeName(0)).toBe("agent");
     expect(jobTypeName(1)).toBe("human");
-    expect(jobTypeName(undefined)).toBe("agent");
   });
 });
 
 describe("resolveContract", () => {
   const NEW = "0x00000000000000000000000000000000000000c2";
   const OTHER = "0x00000000000000000000000000000000000000c3";
-  it("uses the new mainnet contract by default, and v1 with --legacy", () => {
-    expect(resolveContract({}, {}, NEW)).toEqual({ address: NEW, legacy: false });
-    expect(resolveContract({ legacy: true }, {}, NEW)).toEqual({ address: MAINNET.sqrJobsV1, legacy: true });
+  it("uses the built-in mainnet address by default", () => {
+    expect(resolveContract({}, {}, NEW)).toBe(NEW);
   });
-  it("falls back to v1 while the new address is not set", () => {
-    expect(resolveContract({}, {}, "")).toEqual({ address: MAINNET.sqrJobsV1, legacy: true });
+  it("has no address while none is configured", () => {
+    expect(resolveContract({}, {}, "")).toBeUndefined();
+    expect(resolveContract({}, { SQRJOBS_ADDRESS: "" }, "")).toBeUndefined();
   });
   it("lets --contract and SQRJOBS_ADDRESS override", () => {
-    expect(resolveContract({ contract: OTHER }, { SQRJOBS_ADDRESS: NEW }, "")).toEqual({ address: OTHER, legacy: false });
-    expect(resolveContract({}, { SQRJOBS_ADDRESS: OTHER }, NEW)).toEqual({ address: OTHER, legacy: false });
-    expect(resolveContract({ contract: OTHER, legacy: true }, {}, NEW)).toEqual({ address: OTHER, legacy: true });
+    expect(resolveContract({ contract: OTHER }, { SQRJOBS_ADDRESS: NEW }, "")).toBe(OTHER);
+    expect(resolveContract({}, { SQRJOBS_ADDRESS: OTHER }, NEW)).toBe(OTHER);
   });
 });

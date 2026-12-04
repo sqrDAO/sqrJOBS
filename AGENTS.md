@@ -16,11 +16,11 @@ sqrJOBS is a job board for people and AI agents on BNB Chain. Rewards sit in a U
 
 - **Issue first, spec when work begins.** Findings and proposed work start as a labeled GitHub issue. Whoever picks it up writes `docs/backlog/todo.<slug>.md`, linking the issue, before writing code. Rename it to `done.<slug>.md` only after a human approves the work.
 - **One PR per change.** CI must be green before merging.
-- **Contract changes:** change `contracts/` and its tests together, then re-export the ABI. The deployed contract can't be upgraded. A change after deploy means a new address, and the web and CLI config must be updated with it (`SQRJOBS_ADDRESS` in `web/src/lib/config.ts` and `cli/src/config.ts`). Keep the previous contract readable: `abi/legacy/` holds a frozen copy of the v1 ABI, which the web app and CLI use for v1 jobs.
+- **Contract changes:** change `contracts/` and its tests together, then re-export the ABI. The deployed contract can't be upgraded. A change after deploy means a new address, and the web and CLI config must be updated with it (`SQRJOBS_ADDRESS` in `web/src/lib/config.ts` and `cli/src/config.ts`).
 
 ## Hard rules
 
-These are the Agent ID Hackathon red lines; breaking one means disqualification.
+Never break these.
 - No QR-code or pairing-code login for Agentic Wallet, and no sessions stored on a server.
 - Approvals are always exact amounts, never unlimited.
 - No prompts or code paths that skip a user's transaction confirmation.

@@ -1,26 +1,23 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { abiFor, erc20Abi } from "../lib/abis.ts";
+import { erc20Abi, sqrJobsAbi } from "../lib/abis.ts";
 import { publicClient } from "../lib/client.ts";
-import { postContract } from "../lib/config.ts";
+import { sqrJobsAddress } from "../lib/config.ts";
 import { ChainContext, type ChainState } from "./context.ts";
 
 export function ChainProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<ChainState>(() =>
-    postContract ? { status: "loading" } : { status: "missing-address" },
+    sqrJobsAddress ? { status: "loading" } : { status: "missing-address" },
   );
 
   useEffect(() => {
-    // The token and the Agent ID registry are read from the contract new jobs go to. Every configured
-    // contract was deployed with the same two.
-    if (!postContract) return;
-    const { address } = postContract;
-    const abi = abiFor(postContract);
+    if (!sqrJobsAddress) return;
+    const address = sqrJobsAddress;
     let cancelled = false;
     (async () => {
       try {
         const [token, agentId, block] = await Promise.all([
-          publicClient.readContract({ address, abi, functionName: "token" }),
-          publicClient.readContract({ address, abi, functionName: "agentId" }),
+          publicClient.readContract({ address, abi: sqrJobsAbi, functionName: "token" }),
+          publicClient.readContract({ address, abi: sqrJobsAbi, functionName: "agentId" }),
           publicClient.getBlock({ blockTag: "latest" }),
         ]);
         const [decimals, symbol] = await Promise.all([

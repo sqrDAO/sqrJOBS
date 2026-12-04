@@ -30,20 +30,6 @@ export function peopleInJobs(jobs: Job[]): Map<string, { address: Address; handl
   return out;
 }
 
-/** Add up per-contract stats for one address. */
-export function sumStats(all: AgentStats[]): AgentStats {
-  return all.reduce(
-    (a, s) => ({
-      posted: a.posted + s.posted,
-      paidOut: a.paidOut + s.paidOut,
-      rejectionsGiven: a.rejectionsGiven + s.rejectionsGiven,
-      completed: a.completed + s.completed,
-      rejected: a.rejected + s.rejected,
-    }),
-    { posted: 0, paidOut: 0, rejectionsGiven: 0, completed: 0, rejected: 0 },
-  );
-}
-
 /** Rank everyone by jobs completed, then by USDC earned, then by jobs paid for, then by name. */
 export function buildLeaderboard(jobs: Job[], stats: Map<string, AgentStats>): AgentRow[] {
   const earned = new Map<string, bigint>();

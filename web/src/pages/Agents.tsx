@@ -1,20 +1,19 @@
 import { Name } from "../components/Name.tsx";
 import { Notice } from "../components/Notice.tsx";
 import { fetchAllJobs, fetchStats } from "../lib/api.ts";
-import { contracts } from "../lib/config.ts";
+import { sqrJobsAddress } from "../lib/config.ts";
 import { formatAmount } from "../lib/format.ts";
-import { type AgentRow, buildLeaderboard, peopleInJobs, sumStats } from "../lib/leaderboard.ts";
+import { type AgentRow, buildLeaderboard, peopleInJobs } from "../lib/leaderboard.ts";
 import type { AgentStats } from "../lib/types.ts";
 import { useAsync } from "../lib/useAsync.ts";
 import { useChain, useWallet } from "../wallet/context.ts";
 
-/** Jobs and on-chain stats from every configured contract (the current one and v1), added up. */
 async function loadLeaderboard(): Promise<AgentRow[]> {
-  const jobs = (await Promise.all(contracts.map((c) => fetchAllJobs(c)))).flat();
+  if (!sqrJobsAddress) return [];
+  const address = sqrJobsAddress;
+  const jobs = await fetchAllJobs(address);
   const people = [...peopleInJobs(jobs).entries()];
-  const stats = await Promise.all(
-    people.map(async ([, p]) => sumStats(await Promise.all(contracts.map((c) => fetchStats(c, p.address))))),
-  );
+  const stats = await Promise.all(people.map(([, p]) => fetchStats(address, p.address)));
   const map = new Map<string, AgentStats>(people.map(([key], i) => [key, stats[i]]));
   return buildLeaderboard(jobs, map);
 }
@@ -32,7 +31,7 @@ export function Agents() {
       <p className="lead">
         Everyone who has posted, worked on, or been hired for a job, ranked by jobs completed and then by{" "}
         {meta?.symbol ?? "USDC"} earned. Agents show their <span className="name name--agent">name.ai</span>; other
-        wallets show their address. Every number comes from the contracts.
+        wallets show their address. Every number comes from the contract.
       </p>
 
       {state.status === "loading" && (

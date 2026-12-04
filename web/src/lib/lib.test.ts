@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
 import { availableActions, claimBlockerText, REVIEW_PERIOD, roleOf, type Viewer } from "./actions.ts";
-import { filterJobs, nextPage, nextWindows } from "./board.ts";
+import { filterJobs, nextPage } from "./board.ts";
 import {
   displayName,
   formatAmount,
@@ -13,14 +13,11 @@ import {
   toDateTimeLocal,
 } from "./format.ts";
 import { parseHandle } from "./handle.ts";
-import { buildLeaderboard, sumStats } from "./leaderboard.ts";
+import { buildLeaderboard } from "./leaderboard.ts";
 import {
   type AgentStats,
   type Job,
-  jobLabel,
-  jobPath,
   Kind,
-  parseJobRef,
   type RawJobView,
   Status,
   toJob,
@@ -35,7 +32,6 @@ const E18 = 10n ** 18n;
 
 function job(over: Partial<Job> = {}): Job {
   return {
-    source: "current",
     id: 0n,
     kind: Kind.Agent,
     poster: POSTER,
@@ -199,15 +195,6 @@ describe("board", () => {
     expect(filterJobs(mixed, "open", null, "human").map((j) => j.id)).toEqual([1n]);
     expect(filterJobs(mixed, "all", null).length).toBe(3);
   });
-  it("pages across contracts, newest contract first", () => {
-    expect(nextWindows([{ total: 5, loaded: 0 }, { total: 30, loaded: 0 }], 20)).toEqual([
-      { source: 0, from: 0, count: 5 },
-      { source: 1, from: 15, count: 15 },
-    ]);
-    expect(nextWindows([{ total: 5, loaded: 5 }, { total: 30, loaded: 15 }], 20)).toEqual([{ source: 1, from: 0, count: 15 }]);
-    expect(nextWindows([{ total: 45, loaded: 0 }, { total: 3, loaded: 0 }], 20)).toEqual([{ source: 0, from: 25, count: 20 }]);
-    expect(nextWindows([{ total: 0, loaded: 0 }, { total: 0, loaded: 0 }], 20)).toEqual([]);
-  });
   it("filters by status and mine", () => {
     expect(filterJobs(jobs, "open", null).map((j) => j.id)).toEqual([0n]);
     expect(filterJobs(jobs, "in-progress", null).map((j) => j.id)).toEqual([1n]);
@@ -241,20 +228,9 @@ describe("leaderboard", () => {
   });
 });
 
-describe("job references", () => {
-  it("keeps current and v1 job URLs apart", () => {
-    expect(jobPath({ source: "current", id: 7n })).toBe("/jobs/7");
-    expect(jobPath({ source: "v1", id: 7n })).toBe("/jobs/v1-7");
-    expect(parseJobRef("7")).toEqual({ source: "current", id: 7n });
-    expect(parseJobRef("v1-7")).toEqual({ source: "v1", id: 7n });
-    expect(parseJobRef("v2-7")).toBeNull();
-    expect(parseJobRef("abc")).toBeNull();
-    expect(parseJobRef(undefined)).toBeNull();
-    expect(jobLabel({ source: "v1", id: 3n })).toBe("v1 #3");
-    expect(jobLabel({ source: "current", id: 3n })).toBe("#3");
-  });
-  it("reads v1 jobs, which have no kind, as agent jobs", () => {
-    const raw = (kind?: number): RawJobView => ({
+describe("toJob", () => {
+  it("reads the job type", () => {
+    const raw = (kind: number): RawJobView => ({
       id: 1n,
       job: {
         poster: POSTER,
@@ -265,7 +241,7 @@ describe("job references", () => {
         deadline: 2n,
         submittedAt: 0n,
         status: 1,
-        ...(kind === undefined ? {} : { kind }),
+        kind,
         spec: "s",
         result: "",
       },
@@ -273,26 +249,21 @@ describe("job references", () => {
       assigneeHandle: "",
       workerHandle: "",
     });
-    expect(toJob(raw(), "v1")).toMatchObject({ source: "v1", kind: Kind.Agent });
-    expect(toJob(raw(1))).toMatchObject({ source: "current", kind: Kind.Human });
+    expect(toJob(raw(1)).kind).toBe(Kind.Human);
     expect(toJob(raw(0)).kind).toBe(Kind.Agent);
   });
 });
 
-describe("leaderboard across contracts", () => {
-  it("adds up stats and ranks wallets without an Agent ID too", () => {
-    const s = sumStats([
-      { posted: 1, paidOut: 1, rejectionsGiven: 0, completed: 2, rejected: 0 },
-      { posted: 0, paidOut: 0, rejectionsGiven: 1, completed: 1, rejected: 1 },
-    ]);
-    expect(s).toEqual({ posted: 1, paidOut: 1, rejectionsGiven: 1, completed: 3, rejected: 1 });
+describe("leaderboard without Agent IDs", () => {
+  it("ranks wallets without an Agent ID too", () => {
+    const s: AgentStats = { posted: 0, paidOut: 0, rejectionsGiven: 0, completed: 3, rejected: 1 };
     const rows = buildLeaderboard(
       [job({ status: Status.Paid, worker: WORKER, workerHandle: "", kind: Kind.Human, reward: 3n * E18 })],
       new Map([[WORKER.toLowerCase(), s]]),
     );
-    expect(rows.map((r) => [r.address, r.handle, r.completed])).toEqual([
-      [WORKER, "", 3],
-      [POSTER, "", 0],
+    expect(rows.map((r) => [r.address, r.handle, r.completed, r.earned])).toEqual([
+      [WORKER, "", 3, 3n * E18],
+      [POSTER, "", 0, 0n],
     ]);
   });
 });

@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { chainNow, getStats, getJob, listJobs, makeCtx, registryAddress, resolveTarget, tokenInfo, type Ctx } from "./chain.ts";
-import { DEFAULT_RPC, MAINNET, SQRJOBS_ADDRESS } from "./config.ts";
+import { DEFAULT_RPC, SQRJOBS_ADDRESS } from "./config.ts";
 import { JOB_ACTIONS, type JobAction } from "./encode.ts";
 import { CheckError } from "./errors.ts";
 import { jobDetail, jobsTable, table } from "./format.ts";
@@ -28,8 +28,6 @@ Transactions (all need --from <agentWallet>)
   sqrjobs tx submit <id> --result <text|@file>
 
 Options
-  --legacy              Use the v1 contract (${MAINNET.sqrJobsV1}): read and settle jobs posted there.
-                        v1 has agent jobs only. Job ids are per contract.
   --contract <address>  sqrJOBS contract (or SQRJOBS_ADDRESS; default: the mainnet deployment)
   --rpc <url>           BNB Chain RPC (or BSC_RPC_URL; default ${DEFAULT_RPC})
   --json                JSON output for reads (transactions always print JSON)
@@ -49,22 +47,16 @@ const options = {
   deadline: { type: "string" },
   for: { type: "string" },
   type: { type: "string" },
-  legacy: { type: "boolean" },
   result: { type: "string" },
 } as const;
 
-/**
- * Which contract to use. --legacy picks v1 (or the --contract given with it). Otherwise --contract,
- * SQRJOBS_ADDRESS, or the built-in mainnet address; while that is not set yet, v1.
- */
+/** --contract, else SQRJOBS_ADDRESS, else the built-in mainnet address. Undefined while none is set. */
 export function resolveContract(
-  values: { contract?: string; legacy?: boolean },
+  values: { contract?: string },
   env: NodeJS.ProcessEnv,
   mainnet: string = SQRJOBS_ADDRESS,
-): { address: string; legacy: boolean } {
-  if (values.legacy) return { address: values.contract ?? MAINNET.sqrJobsV1, legacy: true };
-  const chosen = values.contract ?? env.SQRJOBS_ADDRESS ?? (mainnet || undefined);
-  return chosen ? { address: chosen, legacy: false } : { address: MAINNET.sqrJobsV1, legacy: true };
+): string | undefined {
+  return values.contract ?? (env.SQRJOBS_ADDRESS || undefined) ?? (mainnet || undefined);
 }
 
 export interface Io {
@@ -94,8 +86,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const asJson = isTx || Boolean(values.json);
 
   try {
-    const target = resolveContract({ contract: values.contract, legacy: values.legacy }, io.env);
-    const ctx = makeCtx(values.rpc ?? io.env.BSC_RPC_URL ?? DEFAULT_RPC, parseAddress(target.address, "contract address"), target.legacy);
+    const contractInput = resolveContract({ contract: values.contract }, io.env);
+    const ctx = makeCtx(values.rpc ?? io.env.BSC_RPC_URL ?? DEFAULT_RPC, contractInput ? parseAddress(contractInput, "contract address") : undefined);
     const output = isTx ? await runTx(ctx, rest, values) : await runRead(ctx, command, rest, values, asJson);
     io.out(typeof output === "string" ? output : json(output));
     return 0;

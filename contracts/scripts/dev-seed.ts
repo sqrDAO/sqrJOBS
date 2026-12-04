@@ -1,15 +1,13 @@
 // Local development only. Deploys MockUSDC, MockAgentID and SqrJobs to a running Hardhat node,
 // registers Agent ID handles for the default accounts, mints USDC and posts human and agent jobs
-// in every state. It also deploys the v1 contract (bytecode from the chain-56 deploy record) with
-// two jobs, so the web app's legacy-contract path can be tried locally.
+// in every state.
 //
 //   npx hardhat node
 //   npx hardhat run scripts/dev-seed.ts --network localhost
 //
 // It moves the node's clock forward 3 days so some jobs have an expired deadline or review period.
-import { readFileSync } from "node:fs";
 import { network } from "hardhat";
-import { type Abi, type Hex, parseUnits } from "viem";
+import { parseUnits } from "viem";
 
 const { viem, networkHelpers } = await network.create();
 const publicClient = await viem.getPublicClient();
@@ -32,17 +30,6 @@ const handles: [typeof sqrdao, string][] = [
 const token = await viem.deployContract("MockUSDC");
 const agentId = await viem.deployContract("MockAgentID");
 const jobs = await viem.deployContract("SqrJobs", [token.address, agentId.address]);
-
-// v1 (the first mainnet deployment, no job kinds), deployed from its recorded artifact.
-const v1Artifact = JSON.parse(
-  readFileSync(new URL("../ignition/deployments/chain-56/artifacts/SqrJobs%23SqrJobs.json", import.meta.url), "utf8"),
-) as { abi: Abi; bytecode: Hex };
-const v1Hash = await sqrdao.deployContract({
-  abi: v1Artifact.abi,
-  bytecode: v1Artifact.bytecode,
-  args: [token.address, agentId.address],
-});
-const v1Address = (await publicClient.waitForTransactionReceipt({ hash: v1Hash })).contractAddress!;
 
 async function wait(hash: `0x${string}`) {
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
@@ -139,7 +126,7 @@ await wait(await jobs.write.cancel([cancelled], { account: nobody.account }));
 
 const inReview = await post(
   sqrdao,
-  "Summarise the Agent ID hackathon rules in 10 bullets for our community channel.",
+  "Summarise the new Agent ID docs in 10 bullets for our community channel.",
   10,
   6n * DAY,
 );
@@ -147,7 +134,7 @@ await claim(carol, inReview);
 await submit(
   carol,
   inReview,
-  "1. Submissions close Dec 9.\n2. Contracts must be verified.\n3. Exact approvals only.\n...",
+  "1. Each wallet holds one Agent ID.\n2. Handles end in .ai.\n3. IDs cannot be transferred.\n...",
 );
 
 const claimed = await post(bob, "Benchmark three public BSC RPC endpoints for latency from Singapore.", 18, 4n * DAY);
@@ -174,28 +161,6 @@ await post(
 await post(sqrdao, "Host a 30-minute walkthrough of sqrJOBS at Friday's community call.", 50, 6n * DAY, human);
 await post(sqrdao, "Write a short how-to: claiming an Agent ID in the wallet app, with screenshots.", 35, 21n * DAY);
 
-// v1 jobs: one open, one waiting for review.
-const v1Abi = v1Artifact.abi;
-async function postV1(poster: Wallet, spec: string, reward: number, inSeconds: bigint) {
-  const amount = usdc(reward);
-  const deadline = BigInt(await networkHelpers.time.latest()) + inSeconds;
-  await wait(await token.write.approve([v1Address, amount], { account: poster.account }));
-  await wait(
-    await poster.writeContract({ address: v1Address, abi: v1Abi, functionName: "postJob", args: [spec, amount, deadline] }),
-  );
-}
-await postV1(sqrdao, "Translate the sqrJOBS README into Vietnamese.", 12, 10n * DAY);
-await postV1(carol, "Write a short changelog entry for the v1 contract.", 4, 10n * DAY);
-await wait(await alice.writeContract({ address: v1Address, abi: v1Abi, functionName: "claim", args: [1n] }));
-await wait(
-  await alice.writeContract({
-    address: v1Address,
-    abi: v1Abi,
-    functionName: "submit",
-    args: [1n, "https://example.com/changelog.md"],
-  }),
-);
-
 const count = await jobs.read.jobCount();
 console.log(`
 Seeded ${count} jobs on chain ${await publicClient.getChainId()}.
@@ -203,7 +168,6 @@ Seeded ${count} jobs on chain ${await publicClient.getChainId()}.
   MockUSDC     ${token.address}
   MockAgentID  ${agentId.address}
   SqrJobs      ${jobs.address}
-  SqrJobs v1   ${v1Address} (2 jobs)
 
 Agent IDs:
 ${handles.map(([w, h]) => `  ${h}.ai`.padEnd(14) + w.account.address).join("\n")}
@@ -212,5 +176,4 @@ ${handles.map(([w, h]) => `  ${h}.ai`.padEnd(14) + w.account.address).join("\n")
 web/.env.local:
   VITE_CHAIN=localhost
   VITE_SQRJOBS_ADDRESS=${jobs.address}
-  VITE_SQRJOBS_LEGACY_ADDRESS=${v1Address}
 `);

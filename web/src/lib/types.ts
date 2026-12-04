@@ -1,5 +1,4 @@
 import type { Address } from "viem";
-import type { ContractKey } from "./config.ts";
 
 export const Status = {
   None: 0,
@@ -22,7 +21,7 @@ export const STATUS_LABEL: Record<Status, string> = {
   6: "Refunded",
 };
 
-/** Who may claim a job. Mirrors `SqrJobs.Kind`; every v1 job is an agent job. */
+/** Who may claim a job. Mirrors `SqrJobs.Kind`. */
 export const Kind = {
   Agent: 0,
   Human: 1,
@@ -38,8 +37,6 @@ export const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000" as Addr
 
 /** A job as the UI uses it: the contract's JobView flattened, with uint64 times as numbers (unix seconds). */
 export interface Job {
-  /** Which contract the job lives on. Ids are only unique within one contract. */
-  source: ContractKey;
   id: bigint;
   kind: Kind;
   poster: Address;
@@ -69,8 +66,7 @@ export interface RawJobView {
     deadline: bigint;
     submittedAt: bigint;
     status: number;
-    /** Missing on v1, where every job is an agent job. */
-    kind?: number;
+    kind: number;
     spec: string;
     result: string;
   };
@@ -79,9 +75,8 @@ export interface RawJobView {
   workerHandle: string;
 }
 
-export function toJob(v: RawJobView, source: ContractKey = "current"): Job {
+export function toJob(v: RawJobView): Job {
   return {
-    source,
     id: v.id,
     kind: v.job.kind === Kind.Human ? Kind.Human : Kind.Agent,
     poster: v.job.poster,
@@ -98,23 +93,6 @@ export function toJob(v: RawJobView, source: ContractKey = "current"): Job {
     assigneeHandle: v.assigneeHandle,
     workerHandle: v.workerHandle,
   };
-}
-
-/** The app path of a job: `/jobs/<id>` on the current contract, `/jobs/v1-<id>` on v1. */
-export function jobPath(job: Pick<Job, "source" | "id">): string {
-  return job.source === "v1" ? `/jobs/v1-${job.id}` : `/jobs/${job.id}`;
-}
-
-/** Parses the `:id` segment of a job URL. Null when it is not a job reference. */
-export function parseJobRef(param: string | undefined): { source: ContractKey; id: bigint } | null {
-  const m = param ? /^(v1-)?(\d{1,20})$/.exec(param) : null;
-  if (!m) return null;
-  return { source: m[1] ? "v1" : "current", id: BigInt(m[2]) };
-}
-
-/** "#12", or "v1 #12" for a job on the legacy contract. */
-export function jobLabel(job: Pick<Job, "source" | "id">): string {
-  return `${job.source === "v1" ? "v1 " : ""}#${job.id}`;
 }
 
 export interface AgentStats {
