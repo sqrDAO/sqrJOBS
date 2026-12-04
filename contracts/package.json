@@ -6,7 +6,7 @@
     "build": "hardhat build",
     "test": "hardhat test",
     "abi": "node scripts/export-abi.mjs",
-    "deploy:bsc": "hardhat ignition deploy ignition/modules/SqrJobs.ts --network bsc --deployment-id sqrjobs-v2 --verify"
+    "deploy:bsc": "hardhat ignition deploy ignition/modules/SqrJobs.ts --network bsc --deployment-id sqrjobs-v3 --verify"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox-viem": "^5.0.7",

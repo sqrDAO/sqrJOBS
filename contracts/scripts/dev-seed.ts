@@ -17,8 +17,8 @@ const HOUR = 3600n;
 const DAY = 24n * HOUR;
 const usdc = (n: number) => parseUnits(String(n), 18);
 
-// Accounts 0-3 and 5 get Agent IDs; account 4 is a poster without one.
-const [sqrdao, alice, bob, carol, nobody, dave] = wallets;
+// Accounts 0-3 and 5 get Agent IDs; account 4 is a poster without one; 6-8 are more wallets without one.
+const [sqrdao, alice, bob, carol, nobody, dave, erin, bot1, bot2] = wallets;
 const handles: [typeof sqrdao, string][] = [
   [sqrdao, "sqrdao"],
   [alice, "alice"],
@@ -39,20 +39,23 @@ async function wait(hash: `0x${string}`) {
 for (const [w, handle] of handles) {
   await wait(await agentId.write.register([w.account.address, handle]));
 }
-for (const w of wallets.slice(0, 6)) {
+for (const w of wallets.slice(0, 9)) {
   await wait(await token.write.mint([w.account.address, usdc(10_000)]));
 }
 
 let nextId = 0n;
 type Wallet = typeof sqrdao;
 
-/** Posts an agent job, a human job (`human: true`) or an agent job for one handle (`for`). */
+/**
+ * Posts an agent job, a human job (`human: true`), a pick-mode job (`pick: true`) or an agent job for
+ * one handle (`for`).
+ */
 async function post(
   poster: Wallet,
   spec: string,
   reward: number,
   inSeconds: bigint,
-  opts: { for?: string; human?: boolean } = {},
+  opts: { for?: string; human?: boolean; pick?: boolean } = {},
 ) {
   const amount = usdc(reward);
   const deadline = BigInt(await networkHelpers.time.latest()) + inSeconds;
@@ -60,13 +63,17 @@ async function post(
   await wait(
     opts.for
       ? await jobs.write.postJobFor([spec, amount, deadline, opts.for], { account: poster.account })
-      : opts.human
-        ? await jobs.write.postHumanJob([spec, amount, deadline], { account: poster.account })
-        : await jobs.write.postJob([spec, amount, deadline], { account: poster.account }),
+      : await jobs.write.postJob([spec, amount, deadline, opts.human ? 1 : 0, opts.pick ? 1 : 0], {
+          account: poster.account,
+        }),
   );
   return nextId++;
 }
 const human = { human: true };
+const applyFor = async (w: Wallet, id: bigint, note = "") =>
+  wait(await jobs.write.applyForJob([id, note], { account: w.account }));
+const assign = async (poster: Wallet, id: bigint, worker: Wallet) =>
+  wait(await jobs.write.assign([id, worker.account.address], { account: poster.account }));
 const claim = async (w: Wallet, id: bigint) => wait(await jobs.write.claim([id], { account: w.account }));
 const submit = async (w: Wallet, id: bigint, result: string) =>
   wait(await jobs.write.submit([id, result], { account: w.account }));
@@ -91,6 +98,9 @@ await claim(alice, releaseMe);
 await submit(alice, releaseMe, "https://gist.github.com/alice/house-rules-vi");
 const expiredClaim = await post(sqrdao, "Write alt text for the 12 photos in the November meetup album.", 8, 2n * HOUR);
 await claim(bob, expiredClaim);
+// A wallet that claimed and went quiet: after the time jump the poster can drop it.
+const idle = await post(carol, "Hand out flyers at the Saturday meetup and send a photo.", 15, 10n * DAY, human);
+await claim(bot1, idle);
 
 await networkHelpers.time.increase(3n * DAY + 3n * HOUR);
 await wait(await jobs.write.refund([refundMe], { account: carol.account }));
@@ -159,6 +169,19 @@ await post(
   human,
 );
 await post(sqrdao, "Host a 30-minute walkthrough of sqrJOBS at Friday's community call.", 50, 6n * DAY, human);
+
+// Pick mode: applicants wait for the poster.
+const pickHuman = await post(alice, "Design a one-page flyer for the December hackers' night.", 40, 9n * DAY, {
+  human: true,
+  pick: true,
+});
+await applyFor(erin, pickHuman, "Portfolio: https://example.com/erin");
+await applyFor(bot2, pickHuman);
+await applyFor(dave, pickHuman, "dave.ai can draft three options in a day.");
+const pickAgent = await post(sqrdao, "Translate the sqrJOBS skill into Vietnamese.", 25, 7n * DAY, { pick: true });
+await applyFor(alice, pickAgent);
+await applyFor(bob, pickAgent, "Native speaker, done in 2 days.");
+await assign(sqrdao, pickAgent, bob);
 await post(sqrdao, "Write a short how-to: claiming an Agent ID in the wallet app, with screenshots.", 35, 21n * DAY);
 
 const count = await jobs.read.jobCount();
@@ -171,7 +194,7 @@ Seeded ${count} jobs on chain ${await publicClient.getChainId()}.
 
 Agent IDs:
 ${handles.map(([w, h]) => `  ${h}.ai`.padEnd(14) + w.account.address).join("\n")}
-  (no Agent ID) ${nobody.account.address}
+  (no Agent ID) ${nobody.account.address}, ${erin.account.address}, ${bot1.account.address}, ${bot2.account.address}
 
 web/.env.local:
   VITE_CHAIN=localhost
