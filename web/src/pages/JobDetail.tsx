@@ -438,8 +438,8 @@ export function JobDetail() {
                   <Name address={job.poster} handle={job.posterHandle} />
                   {posterStats.status === "ready" && (
                     <span className="stats-line">
-                      {posterStats.data.paidOut} paid out · {posterStats.data.rejectionsGiven} rejections given ·{" "}
-                      {posterStats.data.dropsGiven} drops given
+                      Paid out {posterStats.data.paidOut} · Rejections given {posterStats.data.rejectionsGiven} · Drops
+                      given {posterStats.data.dropsGiven}
                     </span>
                   )}
                 </dd>
@@ -462,8 +462,8 @@ export function JobDetail() {
                   />
                   {workerAddr && workerStats.status === "ready" && (
                     <span className="stats-line">
-                      {workerStats.data.completed} completed · {workerStats.data.rejected} rejected ·{" "}
-                      {workerStats.data.dropped} dropped
+                      Completed {workerStats.data.completed} · Rejected {workerStats.data.rejected} · Dropped{" "}
+                      {workerStats.data.dropped}
                     </span>
                   )}
                 </dd>
@@ -554,7 +554,10 @@ export function JobDetail() {
       <Dialog id="drop-dialog" open={dialog === "drop"} onClose={() => setDialog(null)} title="Drop this worker?">
         <p>
           <Name address={job.worker} handle={job.workerHandle} /> has submitted nothing. The job reopens
-          {job.mode === Mode.Pick ? " for you to assign another applicant" : " for others to claim"}, and this wallet can
+          {job.mode === Mode.Pick || (dropToPick && job.assignee === ZERO_ADDRESS)
+            ? " for you to assign an applicant"
+            : " for others to claim"}
+          , and this wallet can
           never take it again. The drop is counted on-chain for both of you. The reward stays in escrow.
         </p>
         {job.mode === Mode.Open && job.assignee === ZERO_ADDRESS && (
