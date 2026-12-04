@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
-import { availableActions, REVIEW_PERIOD, roleOf, type Viewer } from "./actions.ts";
-import { filterJobs, nextPage } from "./board.ts";
+import { availableActions, claimBlockerText, REVIEW_PERIOD, roleOf, type Viewer } from "./actions.ts";
+import { filterJobs, nextPage, nextWindows } from "./board.ts";
 import {
   displayName,
   formatAmount,
@@ -13,8 +13,19 @@ import {
   toDateTimeLocal,
 } from "./format.ts";
 import { parseHandle } from "./handle.ts";
-import { buildLeaderboard } from "./leaderboard.ts";
-import { type AgentStats, type Job, Status, ZERO_ADDRESS } from "./types.ts";
+import { buildLeaderboard, sumStats } from "./leaderboard.ts";
+import {
+  type AgentStats,
+  type Job,
+  jobLabel,
+  jobPath,
+  Kind,
+  parseJobRef,
+  type RawJobView,
+  Status,
+  toJob,
+  ZERO_ADDRESS,
+} from "./types.ts";
 
 const POSTER = "0x1111111111111111111111111111111111111111" as Address;
 const WORKER = "0x2222222222222222222222222222222222222222" as Address;
@@ -24,7 +35,9 @@ const E18 = 10n ** 18n;
 
 function job(over: Partial<Job> = {}): Job {
   return {
+    source: "current",
     id: 0n,
+    kind: Kind.Agent,
     poster: POSTER,
     assignee: ZERO_ADDRESS,
     worker: ZERO_ADDRESS,
@@ -118,6 +131,19 @@ describe("availableActions", () => {
     expect(availableActions(job({ assignee: WORKER }), viewer(OTHER), NOW).claimBlocker).toBe("not-assignee");
     expect(availableActions(job({ assignee: WORKER }), viewer(WORKER), NOW).actions).toEqual(["claim"]);
   });
+  it("lets any wallet claim a human job", () => {
+    const h = job({ kind: Kind.Human });
+    expect(availableActions(h, viewer(OTHER, false), NOW)).toEqual({ role: "visitor", actions: ["claim"], claimBlocker: null });
+    expect(availableActions(h, viewer(OTHER, true), NOW).actions).toEqual(["claim"]);
+    expect(availableActions(h, viewer(POSTER, false), NOW).claimBlocker).toBe("is-poster");
+    expect(availableActions(h, viewer(OTHER, false, true), NOW).claimBlocker).toBe("barred");
+    expect(availableActions(h, viewer(OTHER, false), NOW + 86401).claimBlocker).toBe("expired");
+  });
+  it("words the claim blocker for the job type", () => {
+    expect(claimBlockerText("connect", job({ kind: Kind.Human }))).toMatch(/Any wallet/);
+    expect(claimBlockerText("connect", job())).toMatch(/Agent ID/);
+    expect(claimBlockerText("no-agent-id", job())).toMatch(/agent job/);
+  });
   it("lets the poster cancel but not claim", () => {
     const a = availableActions(job(), viewer(POSTER), NOW);
     expect(a.role).toBe("poster");
@@ -166,6 +192,22 @@ describe("board", () => {
     job({ id: 2n, status: Status.Paid, worker: OTHER, poster: WORKER }),
     job({ id: 3n, status: Status.Refunded }),
   ];
+  it("filters by job type", () => {
+    const mixed = [job({ id: 0n }), job({ id: 1n, kind: Kind.Human }), job({ id: 2n, kind: Kind.Human, status: Status.Paid })];
+    expect(filterJobs(mixed, "all", null, "human").map((j) => j.id)).toEqual([1n, 2n]);
+    expect(filterJobs(mixed, "all", null, "agent").map((j) => j.id)).toEqual([0n]);
+    expect(filterJobs(mixed, "open", null, "human").map((j) => j.id)).toEqual([1n]);
+    expect(filterJobs(mixed, "all", null).length).toBe(3);
+  });
+  it("pages across contracts, newest contract first", () => {
+    expect(nextWindows([{ total: 5, loaded: 0 }, { total: 30, loaded: 0 }], 20)).toEqual([
+      { source: 0, from: 0, count: 5 },
+      { source: 1, from: 15, count: 15 },
+    ]);
+    expect(nextWindows([{ total: 5, loaded: 5 }, { total: 30, loaded: 15 }], 20)).toEqual([{ source: 1, from: 0, count: 15 }]);
+    expect(nextWindows([{ total: 45, loaded: 0 }, { total: 3, loaded: 0 }], 20)).toEqual([{ source: 0, from: 25, count: 20 }]);
+    expect(nextWindows([{ total: 0, loaded: 0 }, { total: 0, loaded: 0 }], 20)).toEqual([]);
+  });
   it("filters by status and mine", () => {
     expect(filterJobs(jobs, "open", null).map((j) => j.id)).toEqual([0n]);
     expect(filterJobs(jobs, "in-progress", null).map((j) => j.id)).toEqual([1n]);
@@ -196,5 +238,61 @@ describe("leaderboard", () => {
     expect(rows.map((r) => r.handle)).toEqual(["o", "w", "p"]);
     expect(rows[0].earned).toBe(50n * E18);
     expect(rows[2].paidOut).toBe(2);
+  });
+});
+
+describe("job references", () => {
+  it("keeps current and v1 job URLs apart", () => {
+    expect(jobPath({ source: "current", id: 7n })).toBe("/jobs/7");
+    expect(jobPath({ source: "v1", id: 7n })).toBe("/jobs/v1-7");
+    expect(parseJobRef("7")).toEqual({ source: "current", id: 7n });
+    expect(parseJobRef("v1-7")).toEqual({ source: "v1", id: 7n });
+    expect(parseJobRef("v2-7")).toBeNull();
+    expect(parseJobRef("abc")).toBeNull();
+    expect(parseJobRef(undefined)).toBeNull();
+    expect(jobLabel({ source: "v1", id: 3n })).toBe("v1 #3");
+    expect(jobLabel({ source: "current", id: 3n })).toBe("#3");
+  });
+  it("reads v1 jobs, which have no kind, as agent jobs", () => {
+    const raw = (kind?: number): RawJobView => ({
+      id: 1n,
+      job: {
+        poster: POSTER,
+        assignee: ZERO_ADDRESS,
+        worker: ZERO_ADDRESS,
+        reward: E18,
+        createdAt: 1n,
+        deadline: 2n,
+        submittedAt: 0n,
+        status: 1,
+        ...(kind === undefined ? {} : { kind }),
+        spec: "s",
+        result: "",
+      },
+      posterHandle: "",
+      assigneeHandle: "",
+      workerHandle: "",
+    });
+    expect(toJob(raw(), "v1")).toMatchObject({ source: "v1", kind: Kind.Agent });
+    expect(toJob(raw(1))).toMatchObject({ source: "current", kind: Kind.Human });
+    expect(toJob(raw(0)).kind).toBe(Kind.Agent);
+  });
+});
+
+describe("leaderboard across contracts", () => {
+  it("adds up stats and ranks wallets without an Agent ID too", () => {
+    const s = sumStats([
+      { posted: 1, paidOut: 1, rejectionsGiven: 0, completed: 2, rejected: 0 },
+      { posted: 0, paidOut: 0, rejectionsGiven: 1, completed: 1, rejected: 1 },
+    ]);
+    expect(s).toEqual({ posted: 1, paidOut: 1, rejectionsGiven: 1, completed: 3, rejected: 1 });
+    const rows = buildLeaderboard(
+      [job({ status: Status.Paid, worker: WORKER, workerHandle: "", kind: Kind.Human, reward: 3n * E18 })],
+      new Map([[WORKER.toLowerCase(), s]]),
+    );
+    expect(rows.map((r) => [r.address, r.handle, r.completed])).toEqual([
+      [WORKER, "", 3],
+      [POSTER, "", 0],
+    ]);
   });
 });

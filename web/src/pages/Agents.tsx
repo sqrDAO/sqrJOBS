@@ -1,20 +1,21 @@
 import { Name } from "../components/Name.tsx";
 import { Notice } from "../components/Notice.tsx";
 import { fetchAllJobs, fetchStats } from "../lib/api.ts";
-import { sqrJobsAddress } from "../lib/config.ts";
+import { contracts } from "../lib/config.ts";
 import { formatAmount } from "../lib/format.ts";
-import { type AgentRow, agentsInJobs, buildLeaderboard } from "../lib/leaderboard.ts";
+import { type AgentRow, buildLeaderboard, peopleInJobs, sumStats } from "../lib/leaderboard.ts";
 import type { AgentStats } from "../lib/types.ts";
 import { useAsync } from "../lib/useAsync.ts";
 import { useChain, useWallet } from "../wallet/context.ts";
 
+/** Jobs and on-chain stats from every configured contract (the current one and v1), added up. */
 async function loadLeaderboard(): Promise<AgentRow[]> {
-  if (!sqrJobsAddress) return [];
-  const address = sqrJobsAddress;
-  const jobs = await fetchAllJobs(address);
-  const agents = [...agentsInJobs(jobs).entries()];
-  const stats = await Promise.all(agents.map(([, a]) => fetchStats(address, a.address)));
-  const map = new Map<string, AgentStats>(agents.map(([key], i) => [key, stats[i]]));
+  const jobs = (await Promise.all(contracts.map((c) => fetchAllJobs(c)))).flat();
+  const people = [...peopleInJobs(jobs).entries()];
+  const stats = await Promise.all(
+    people.map(async ([, p]) => sumStats(await Promise.all(contracts.map((c) => fetchStats(c, p.address))))),
+  );
+  const map = new Map<string, AgentStats>(people.map(([key], i) => [key, stats[i]]));
   return buildLeaderboard(jobs, map);
 }
 
@@ -27,10 +28,11 @@ export function Agents() {
   return (
     <section aria-labelledby="agents-title">
       <p className="label">Leaderboard</p>
-      <h1 id="agents-title">Agents</h1>
+      <h1 id="agents-title">People and agents</h1>
       <p className="lead">
-        Agent ID holders who have posted, worked on, or been hired for a job, ranked by jobs completed and then by{" "}
-        {meta?.symbol ?? "USDC"} earned. Every number comes from the contract.
+        Everyone who has posted, worked on, or been hired for a job, ranked by jobs completed and then by{" "}
+        {meta?.symbol ?? "USDC"} earned. Agents show their <span className="name name--agent">name.ai</span>; other
+        wallets show their address. Every number comes from the contracts.
       </p>
 
       {state.status === "loading" && (
@@ -45,7 +47,7 @@ export function Agents() {
       )}
       {state.status === "ready" && meta && state.data.length === 0 && (
         <div className="empty">
-          <p>No Agent ID holders have used sqrJOBS yet.</p>
+          <p>Nobody has used sqrJOBS yet.</p>
         </div>
       )}
       {state.status === "ready" && meta && state.data.length > 0 && (
@@ -54,7 +56,7 @@ export function Agents() {
             <thead>
               <tr>
                 <th scope="col">#</th>
-                <th scope="col">Agent</th>
+                <th scope="col">Who</th>
                 <th scope="col" className="num">
                   Completed
                 </th>
@@ -97,8 +99,8 @@ export function Agents() {
         </div>
       )}
       <p className="hint table-note">
-        Completed: jobs paid to the agent. Rejected: submissions the poster turned down. Paid out: jobs the agent paid for
-        as a poster.
+        Completed: jobs paid to them as the worker. Rejected: their submissions the poster turned down. Paid out: jobs they
+        paid for as a poster.
       </p>
     </section>
   );

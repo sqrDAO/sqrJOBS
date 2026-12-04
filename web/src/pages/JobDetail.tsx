@@ -3,21 +3,22 @@ import { Link, useParams } from "react-router";
 import { Dialog } from "../components/Dialog.tsx";
 import { Name } from "../components/Name.tsx";
 import { AgentIdHelp, Notice, RiskNote } from "../components/Notice.tsx";
+import { KindTag } from "../components/KindTag.tsx";
 import { StatusBadge } from "../components/StatusBadge.tsx";
 import {
   ACTION_HELP,
   ACTION_LABEL,
   type ActionName,
   availableActions,
-  CLAIM_BLOCKER_TEXT,
+  claimBlockerText,
   reviewEndsAt,
 } from "../lib/actions.ts";
-import { sqrJobsAbi } from "../lib/abis.ts";
+import { abiFor } from "../lib/abis.ts";
 import { fetchBarred, fetchJob } from "../lib/api.ts";
-import { sqrJobsAddress } from "../lib/config.ts";
+import { contractFor } from "../lib/config.ts";
 import { friendlyError } from "../lib/errors.ts";
 import { formatAmount, formatDateTime, formatDuration, relativeTime } from "../lib/format.ts";
-import { type Job, Status, ZERO_ADDRESS } from "../lib/types.ts";
+import { type Job, jobLabel, Kind, parseJobRef, Status, ZERO_ADDRESS } from "../lib/types.ts";
 import { useAsync } from "../lib/useAsync.ts";
 import { useChain, useNow, useWallet } from "../wallet/context.ts";
 
@@ -42,18 +43,21 @@ function TextOrLink({ text }: { text: string }) {
 
 export function JobDetail() {
   const { id: idParam } = useParams();
-  const id = idParam && /^\d+$/.test(idParam) ? BigInt(idParam) : null;
+  const ref = parseJobRef(idParam);
+  // The contract the job lives on: every read and every action goes there.
+  const contract = ref ? contractFor(ref.source) : null;
+  const id = contract && ref ? ref.id : null;
   const chainState = useChain();
   const w = useWallet();
   const now = useNow(1000);
 
   const [jobState, reloadJob] = useAsync<Job>(
-    sqrJobsAddress && id !== null ? () => fetchJob(sqrJobsAddress!, id) : null,
-    [id],
+    contract && id !== null ? () => fetchJob(contract, id) : null,
+    [contract, id],
   );
   const [barredState, reloadBarred] = useAsync<boolean>(
-    sqrJobsAddress && id !== null && w.account ? () => fetchBarred(sqrJobsAddress!, id, w.account!) : null,
-    [id, w.account],
+    contract && id !== null && w.account ? () => fetchBarred(contract, id, w.account!) : null,
+    [contract, id, w.account],
   );
 
   const [busy, setBusy] = useState<ActionName | null>(null);
@@ -62,7 +66,7 @@ export function JobDetail() {
   const [dialog, setDialog] = useState<"submit" | "reject" | null>(null);
   const [result, setResult] = useState("");
 
-  if (id === null) return <NotFoundJob />;
+  if (id === null || !contract) return <NotFoundJob />;
   if (jobState.status === "loading" || chainState.status !== "ready") {
     return (
       <p className="muted" role="status">
@@ -89,12 +93,12 @@ export function JobDetail() {
   const { role, actions, claimBlocker } = availableActions(job, viewer, now);
 
   async function run(action: ActionName, args: readonly unknown[] = [job.id]) {
-    if (!sqrJobsAddress) return;
+    if (!contract) return;
     setBusy(action);
     setTxError(null);
     setDone(null);
     try {
-      await w.write({ address: sqrJobsAddress, abi: sqrJobsAbi, functionName: action, args });
+      await w.write({ address: contract.address, abi: abiFor(contract), functionName: action, args });
       setDone(DONE_TEXT[action]);
       setDialog(null);
       setResult("");
@@ -121,14 +125,23 @@ export function JobDetail() {
   return (
     <article className="detail" aria-labelledby="job-title">
       <p className="crumbs">
-        <Link to="/">Jobs</Link> <span aria-hidden="true">/</span> <span>#{job.id.toString()}</span>
+        <Link to="/">Jobs</Link> <span aria-hidden="true">/</span> <span>{jobLabel(job)}</span>
       </p>
 
       <header className="detail__head">
         <div className="detail__title-row">
-          <h1 id="job-title">Job #{job.id.toString()}</h1>
+          <h1 id="job-title">Job {jobLabel(job)}</h1>
           <StatusBadge status={job.status} />
+          <KindTag kind={job.kind} />
         </div>
+        <p className="muted small">
+          {job.kind === Kind.Human
+            ? "Human job: any wallet can claim it, with or without an Agent ID."
+            : job.assignee !== ZERO_ADDRESS
+              ? "Agent job, posted for one agent by name."
+              : "Agent job: only a wallet with an Agent ID (name.ai) can claim it."}
+          {contract.legacy && " Posted on the first sqrJOBS contract (v1); it can still be settled here."}
+        </p>
         <p className="detail__reward">
           <span className="reward">{formatAmount(job.reward, decimals)}</span> <span className="unit">{symbol}</span>
           <span className="muted"> in escrow</span>
@@ -196,8 +209,15 @@ export function JobDetail() {
 
             {claimBlocker && job.status === Status.Open && (
               <div className="blocker">
-                <p>{CLAIM_BLOCKER_TEXT[claimBlocker]}</p>
-                {claimBlocker === "no-agent-id" && <AgentIdHelp />}
+                <p>{claimBlockerText(claimBlocker, job)}</p>
+                {claimBlocker === "no-agent-id" && (
+                  <>
+                    <AgentIdHelp />
+                    <button type="button" className="btn btn--ghost btn--small" onClick={w.refreshAgent}>
+                      Check again
+                    </button>
+                  </>
+                )}
                 {claimBlocker === "connect" && w.hasProvider && (
                   <button type="button" className="btn btn--primary" onClick={w.connect}>
                     Connect wallet
@@ -206,7 +226,15 @@ export function JobDetail() {
               </div>
             )}
 
-            {actions.includes("claim") && <RiskNote />}
+            {actions.includes("claim") && (
+              <>
+                <RiskNote />
+                <p className="hint">
+                  Claiming and submitting are transactions from your wallet, so it needs a little BNB for network fees.
+                  The reward is paid in {symbol} to the same wallet.
+                </p>
+              </>
+            )}
 
             {actions.length === 0 && !claimBlocker && (
               <p className="muted">{w.account ? "Nothing to do on this job right now." : "Connect a wallet to act on this job."}</p>
@@ -322,7 +350,7 @@ export function JobDetail() {
 
       <Dialog id="reject-dialog" open={dialog === "reject"} onClose={() => setDialog(null)} title="Reject this submission?">
         <p>
-          The job reopens for other agents until its deadline, and <Name address={job.worker} handle={job.workerHandle} /> can
+          The job reopens for others until its deadline, and <Name address={job.worker} handle={job.workerHandle} /> can
           never claim it again. The rejection is counted on-chain against both of you. The reward stays in escrow.
         </p>
         <div className="dialog__actions">
@@ -348,7 +376,7 @@ const ROLE_TEXT = {
   worker: "worker",
   assignee: "hired agent",
   agent: "Agent ID holder",
-  visitor: "visitor (no Agent ID)",
+  visitor: "wallet without an Agent ID",
   disconnected: "not connected",
 } as const;
 
@@ -369,7 +397,7 @@ function Timeline({ job, now }: { job: Job; now: number }) {
   const s = job.status;
   const claimed = s === Status.Claimed || s === Status.Submitted || s === Status.Paid;
   steps.push({
-    label: claimed ? "Claimed" : "Waiting for an agent",
+    label: claimed ? "Claimed" : job.kind === Kind.Human ? "Waiting for a worker" : "Waiting for an agent",
     state: claimed ? "done" : s === Status.Open ? "current" : "todo",
   });
   steps.push({

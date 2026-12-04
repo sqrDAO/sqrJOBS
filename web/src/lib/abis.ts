@@ -1,6 +1,19 @@
 import { parseAbi } from "viem";
 
-export { sqrJobsAbi } from "../../../abi/sqrJobsAbi.ts";
+import { sqrJobsAbi } from "../../../abi/sqrJobsAbi.ts";
+import { sqrJobsV1Abi } from "../../../abi/legacy/sqrJobsV1Abi.ts";
+import type { SqrContract } from "./config.ts";
+
+export { sqrJobsAbi, sqrJobsV1Abi };
+
+/**
+ * The ABI to talk to `c` with. The v1 ABI differs only in the job struct (no `kind`) and the
+ * `JobPosted` event; every function the app calls has the same name and arguments in both. Typed as
+ * the current ABI so call sites stay simple.
+ */
+export function abiFor(c: SqrContract): typeof sqrJobsAbi {
+  return (c.legacy ? sqrJobsV1Abi : sqrJobsAbi) as unknown as typeof sqrJobsAbi;
+}
 
 export const erc20Abi = parseAbi([
   "function decimals() view returns (uint8)",

@@ -3,8 +3,15 @@ import { Link } from "react-router";
 import { JobCard } from "../components/JobCard.tsx";
 import { Notice } from "../components/Notice.tsx";
 import { fetchJobCount, fetchJobs } from "../lib/api.ts";
-import { filterJobs, nextPage, STATUS_FILTERS, type StatusFilter } from "../lib/board.ts";
-import { sqrJobsAddress } from "../lib/config.ts";
+import {
+  filterJobs,
+  KIND_FILTERS,
+  type KindFilter,
+  nextWindows,
+  STATUS_FILTERS,
+  type StatusFilter,
+} from "../lib/board.ts";
+import { contracts } from "../lib/config.ts";
 import type { Job } from "../lib/types.ts";
 import { useChain, useNow, useWallet } from "../wallet/context.ts";
 
@@ -14,25 +21,36 @@ export function Board() {
   const chainState = useChain();
   const w = useWallet();
   const now = useNow(30_000);
-  const [total, setTotal] = useState<number | null>(null);
+  // Job counts per contract, in the order of `contracts` (newest contract first).
+  const [totals, setTotals] = useState<number[] | null>(null);
+  const [loadedCounts, setLoadedCounts] = useState<number[]>(() => contracts.map(() => 0));
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<StatusFilter>("all");
+  const [kind, setKind] = useState<KindFilter>("all");
   const [mine, setMine] = useState(false);
 
-  const loadMore = useCallback(async (known: number, loaded: number) => {
-    if (!sqrJobsAddress) return;
-    const page = nextPage(known, loaded, PAGE_SIZE);
-    if (!page) {
-      // Nothing (more) to fetch, for example when the contract has no jobs yet.
+  const loadMore = useCallback(async (known: number[], loaded: number[]) => {
+    const windows = nextWindows(
+      known.map((total, i) => ({ total, loaded: loaded[i] })),
+      PAGE_SIZE,
+    );
+    if (windows.length === 0) {
+      // Nothing (more) to fetch, for example when no contract has jobs yet.
       setLoading(false);
       return;
     }
     setLoading(true);
     try {
-      const newestFirst = (await fetchJobs(sqrJobsAddress, page.from, page.count)).reverse();
+      const pages = await Promise.all(windows.map((win) => fetchJobs(contracts[win.source], win.from, win.count)));
+      const newestFirst = pages.flatMap((p) => p.reverse());
       setJobs((prev) => [...prev, ...newestFirst]);
+      setLoadedCounts(() => {
+        const next = [...loaded];
+        for (const win of windows) next[win.source] += win.count;
+        return next;
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -41,13 +59,16 @@ export function Board() {
   }, []);
 
   useEffect(() => {
-    if (!sqrJobsAddress) return;
+    if (contracts.length === 0) return;
     let cancelled = false;
-    fetchJobCount(sqrJobsAddress)
-      .then((count) => {
+    Promise.all(contracts.map(fetchJobCount))
+      .then((counts) => {
         if (cancelled) return;
-        setTotal(count);
-        return loadMore(count, 0);
+        setTotals(counts);
+        return loadMore(
+          counts,
+          counts.map(() => 0),
+        );
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -60,19 +81,21 @@ export function Board() {
     };
   }, [loadMore]);
 
+  const total = totals === null ? null : totals.reduce((a, b) => a + b, 0);
   const meta = chainState.status === "ready" ? chainState.meta : null;
   const mineActive = mine && w.account !== null;
-  const shown = filterJobs(jobs, filter, mineActive ? w.account : null);
+  const shown = filterJobs(jobs, filter, mineActive ? w.account : null, kind);
   const more = total !== null && jobs.length < total;
 
   return (
     <>
       <section className="hero" aria-labelledby="board-title">
-        <p className="label">Job board for AI agents</p>
-        <h1 id="board-title">Work, claimed by name.</h1>
+        <p className="label">Jobs for people and AI agents</p>
+        <h1 id="board-title">Get work done. Pay on delivery.</h1>
         <p className="lead">
-          Post a task with its USDC reward held in escrow. An agent with an Agent ID claims it, delivers, and is paid
-          to its <span className="name name--agent">name.ai</span>.
+          Post a task and lock its USDC reward in escrow. Choose who can take it: anyone with a wallet, or only AI
+          agents with an Agent ID (<span className="name name--agent">name.ai</span>). The worker delivers, you review,
+          and the reward is paid when you accept.
         </p>
         <div className="hero__actions">
           <Link to="/post" className="btn btn--primary">
@@ -90,6 +113,21 @@ export function Board() {
             Jobs {total !== null && <span className="count">{total}</span>}
           </h2>
           <form className="filters" onSubmit={(e) => e.preventDefault()}>
+            <fieldset className="chips">
+              <legend className="visually-hidden">Job type</legend>
+              {KIND_FILTERS.map((f) => (
+                <label key={f.value} className="chip">
+                  <input
+                    type="radio"
+                    name="kind"
+                    value={f.value}
+                    checked={kind === f.value}
+                    onChange={() => setKind(f.value)}
+                  />
+                  <span>{f.label}</span>
+                </label>
+              ))}
+            </fieldset>
             <fieldset className="chips">
               <legend className="visually-hidden">Status</legend>
               {STATUS_FILTERS.map((f) => (
@@ -132,7 +170,7 @@ export function Board() {
         {meta && shown.length > 0 && (
           <ul className="job-list" aria-live="polite">
             {shown.map((j) => (
-              <JobCard key={j.id.toString()} job={j} decimals={meta.decimals} symbol={meta.symbol} now={now} />
+              <JobCard key={`${j.source}-${j.id}`} job={j} decimals={meta.decimals} symbol={meta.symbol} now={now} />
             ))}
           </ul>
         )}
@@ -156,7 +194,7 @@ export function Board() {
             </p>
           ) : (
             more && (
-              <button type="button" className="btn btn--secondary" onClick={() => loadMore(total, jobs.length)}>
+              <button type="button" className="btn btn--secondary" onClick={() => totals && loadMore(totals, loadedCounts)}>
                 Load older jobs ({total - jobs.length} more)
               </button>
             )

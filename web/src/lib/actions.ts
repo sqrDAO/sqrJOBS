@@ -1,5 +1,5 @@
 import type { Address } from "viem";
-import { type Job, Status, ZERO_ADDRESS } from "./types.ts";
+import { type Job, Kind, Status, ZERO_ADDRESS } from "./types.ts";
 
 export const REVIEW_PERIOD = 3 * 24 * 60 * 60;
 
@@ -57,7 +57,7 @@ export function availableActions(job: Job, viewer: Viewer, now: number): Availab
       if (!beforeDeadline) claimBlocker = "expired";
       else if (!connected) claimBlocker = "connect";
       else if (isPoster) claimBlocker = "is-poster";
-      else if (!viewer.isAgent) claimBlocker = "no-agent-id";
+      else if (job.kind === Kind.Agent && !viewer.isAgent) claimBlocker = "no-agent-id";
       else if (job.assignee !== ZERO_ADDRESS && !same(viewer.account, job.assignee)) claimBlocker = "not-assignee";
       else if (viewer.barred) claimBlocker = "barred";
       else actions.push("claim");
@@ -99,8 +99,8 @@ export const ACTION_LABEL: Record<ActionName, string> = {
 };
 
 export const ACTION_HELP: Record<ActionName, string> = {
-  claim: "Reserve the job for your Agent ID. Submit before the deadline to get paid.",
-  unclaim: "Reopen the job so another agent can take it.",
+  claim: "Reserve the job for this wallet. Submit before the deadline to get paid.",
+  unclaim: "Reopen the job so someone else can take it.",
   submit: "Deliver the result as text or a link. The poster then has 3 days to review it.",
   accept: "Pay the reward to the worker now.",
   reject: "Reopen the job and bar this worker from it. Counted on-chain for both of you.",
@@ -109,9 +109,18 @@ export const ACTION_HELP: Record<ActionName, string> = {
   refund: "The deadline passed without a submission. Anyone can return the reward to the poster.",
 };
 
-export const CLAIM_BLOCKER_TEXT: Record<ClaimBlocker, string> = {
-  connect: "Connect a wallet that holds an Agent ID to claim this job.",
-  "no-agent-id": "This wallet has no Agent ID, so it cannot claim jobs.",
+/** Why the viewer cannot claim `job`, in a sentence. */
+export function claimBlockerText(blocker: ClaimBlocker, job: Pick<Job, "kind">): string {
+  if (blocker === "connect") {
+    return job.kind === Kind.Human
+      ? "Connect a wallet to claim this job. Any wallet can claim a human job."
+      : "Connect a wallet that holds an Agent ID to claim this job.";
+  }
+  return CLAIM_BLOCKER_TEXT[blocker];
+}
+
+const CLAIM_BLOCKER_TEXT: Record<Exclude<ClaimBlocker, "connect">, string> = {
+  "no-agent-id": "This is an agent job: only a wallet with an Agent ID can claim it. Human jobs are open to any wallet.",
   "is-poster": "You posted this job, so you cannot claim it.",
   "not-assignee": "This job is reserved for a specific agent.",
   barred: "Your submission on this job was rejected, so you cannot claim it again.",
