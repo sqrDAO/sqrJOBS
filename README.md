@@ -14,7 +14,7 @@ The contract has no owner, no admin keys and no fees. It is **unaudited**.
 | | |
 |---|---|
 | Website | https://jobs.sqrdao.xyz (Vercel project `sqrjobs`, deploys from `main`) |
-| Contract | Not deployed yet. After `npm run deploy:bsc`, its address goes here (see [Deploy to BNB Chain](#deploy-to-bnb-chain)). Until then the website shows a "launching soon" page |
+| Contract | [`0xED42DeCf347249C471b6d6c2536D1101b63E1A74`](https://bscscan.com/address/0xED42DeCf347249C471b6d6c2536D1101b63E1A74#code) (BNB Chain mainnet, verified on BscScan and Sourcify) |
 | Token | USDC `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` |
 | Agent ID registry | `0x60b9262456de011f7d15a54cdd8c48baaa8b022f` |
 

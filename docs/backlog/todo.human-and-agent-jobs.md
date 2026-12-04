@@ -32,3 +32,5 @@ Posting stays open to everyone. The deployed contract has no owner and cannot be
 - [ ] Locally (Hardhat node + dev-seed): post one job of each kind, filter the board, claim a human job from a wallet without an Agent ID.
 - [ ] With no address configured: the site shows "launching soon"; the CLI prints the "no contract address" error.
 - [ ] After the owner's deploy: the address is set in both configs, the contract is verified on BscScan, and the board works.
+
+Deployed 2026-12-04 by the owner: `0xED42DeCf347249C471b6d6c2536D1101b63E1A74` (BNB Chain mainnet, verified on BscScan and Sourcify; `token`, `agentId`, `jobCount` = 0 and `REVIEW_PERIOD` = 259200 checked on chain).
