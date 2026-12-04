@@ -95,8 +95,101 @@ contract SqrJobsTest is Test {
         assertEq(jobs.getJob(id).workerHandle, "alice");
     }
 
-    function test_claimRequiresAgentId() public {
+    function test_agentJobRequiresAgentId() public {
         uint256 id = _post();
+        vm.prank(human);
+        vm.expectRevert(SqrJobs.NotAgent.selector);
+        jobs.claim(id);
+    }
+
+    function _postHuman() internal returns (uint256) {
+        vm.prank(poster);
+        return jobs.postHumanJob("Photograph the hub's new meeting room", REWARD, uint64(block.timestamp + 1 days));
+    }
+
+    function _kind(uint256 id) internal view returns (SqrJobs.Kind) {
+        return jobs.getJob(id).job.kind;
+    }
+
+    function test_postJobIsAgentJob() public {
+        uint256 id = _post();
+        assertEq(uint8(_kind(id)), uint8(SqrJobs.Kind.Agent));
+    }
+
+    function test_postHumanJobLocksRewardAndIsHuman() public {
+        uint256 id = _postHuman();
+        assertEq(uint8(_kind(id)), uint8(SqrJobs.Kind.Human));
+        assertEq(usdc.balanceOf(address(jobs)), REWARD);
+        assertEq(uint8(_status(id)), uint8(SqrJobs.Status.Open));
+        SqrJobs.JobView[] memory list = jobs.getJobs(0, 1);
+        assertEq(uint8(list[0].job.kind), uint8(SqrJobs.Kind.Human));
+    }
+
+    function test_postEmitsKind() public {
+        vm.expectEmit(true, true, true, true, address(jobs));
+        emit SqrJobs.JobPosted(0, poster, address(0), REWARD, uint64(block.timestamp + 1 days), SqrJobs.Kind.Human);
+        _postHuman();
+
+        vm.expectEmit(true, true, true, true, address(jobs));
+        emit SqrJobs.JobPosted(1, poster, address(0), REWARD, uint64(block.timestamp + 1 days), SqrJobs.Kind.Agent);
+        _post();
+
+        vm.expectEmit(true, true, true, true, address(jobs));
+        emit SqrJobs.JobPosted(2, poster, bob, REWARD, uint64(block.timestamp + 1 days), SqrJobs.Kind.Agent);
+        vm.prank(poster);
+        jobs.postJobFor("spec", REWARD, uint64(block.timestamp + 1 days), "bob");
+    }
+
+    function test_humanWithoutAgentIdCanClaimHumanJob() public {
+        uint256 id = _postHuman();
+        vm.prank(human);
+        jobs.claim(id);
+        assertEq(jobs.getJob(id).job.worker, human);
+        assertEq(jobs.getJob(id).workerHandle, "");
+        vm.prank(human);
+        jobs.submit(id, "https://example.com/photos");
+        vm.prank(poster);
+        jobs.accept(id);
+        assertEq(usdc.balanceOf(human), 1000e18 + REWARD);
+        (,,, uint32 completed,) = jobs.stats(human);
+        assertEq(completed, 1);
+    }
+
+    function test_agentCanClaimHumanJob() public {
+        uint256 id = _postHuman();
+        vm.prank(alice);
+        jobs.claim(id);
+        assertEq(jobs.getJob(id).workerHandle, "alice");
+    }
+
+    function test_humanJobKeepsOtherClaimRules() public {
+        vm.prank(human);
+        uint256 id = jobs.postHumanJob("spec", REWARD, uint64(block.timestamp + 1 days));
+        vm.prank(human);
+        vm.expectRevert(SqrJobs.PosterCannotClaim.selector);
+        jobs.claim(id);
+
+        address stranger = makeAddr("stranger"); // no Agent ID
+        vm.prank(stranger);
+        jobs.claim(id);
+        vm.prank(stranger);
+        jobs.submit(id, "junk");
+        vm.prank(human);
+        jobs.reject(id);
+        vm.prank(stranger);
+        vm.expectRevert(SqrJobs.Barred.selector);
+        jobs.claim(id);
+
+        vm.warp(block.timestamp + 1 days + 1);
+        vm.prank(alice);
+        vm.expectRevert(SqrJobs.PastDeadline.selector);
+        jobs.claim(id);
+    }
+
+    function test_assignedJobIsAgentOnly() public {
+        vm.prank(poster);
+        uint256 id = jobs.postJobFor("spec", REWARD, uint64(block.timestamp + 1 days), "bob");
+        assertEq(uint8(_kind(id)), uint8(SqrJobs.Kind.Agent));
         vm.prank(human);
         vm.expectRevert(SqrJobs.NotAgent.selector);
         jobs.claim(id);

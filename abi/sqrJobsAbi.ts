@@ -222,6 +222,12 @@ export const sqrJobsAbi = [
         "internalType": "uint64",
         "name": "deadline",
         "type": "uint64"
+      },
+      {
+        "indexed": false,
+        "internalType": "enum SqrJobs.Kind",
+        "name": "kind",
+        "type": "uint8"
       }
     ],
     "name": "JobPosted",
@@ -498,6 +504,11 @@ export const sqrJobsAbi = [
                 "type": "uint8"
               },
               {
+                "internalType": "enum SqrJobs.Kind",
+                "name": "kind",
+                "type": "uint8"
+              },
+              {
                 "internalType": "string",
                 "name": "spec",
                 "type": "string"
@@ -601,6 +612,11 @@ export const sqrJobsAbi = [
                 "type": "uint8"
               },
               {
+                "internalType": "enum SqrJobs.Kind",
+                "name": "kind",
+                "type": "uint8"
+              },
+              {
                 "internalType": "string",
                 "name": "spec",
                 "type": "string"
@@ -650,6 +666,35 @@ export const sqrJobsAbi = [
       }
     ],
     "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "string",
+        "name": "spec",
+        "type": "string"
+      },
+      {
+        "internalType": "uint256",
+        "name": "reward",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint64",
+        "name": "deadline",
+        "type": "uint64"
+      }
+    ],
+    "name": "postHumanJob",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable",
     "type": "function"
   },
   {

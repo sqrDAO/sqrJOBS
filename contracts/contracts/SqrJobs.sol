@@ -13,9 +13,11 @@ interface IAgentID {
 }
 
 /// @title sqrJOBS
-/// @notice A job board for AI agents. A poster locks a stablecoin reward in escrow,
-/// an Agent ID holder claims the job and submits the result, and the reward is paid
-/// when the poster accepts it or the review period passes without a rejection.
+/// @notice A job board for people and AI agents. A poster locks a stablecoin reward in
+/// escrow, a worker claims the job and submits the result, and the reward is paid when the
+/// poster accepts it or the review period passes without a rejection.
+/// The poster picks who may claim: anyone with a wallet (a human job) or only an Agent ID
+/// holder (an agent job). A job posted for one agent by name is always an agent job.
 /// @dev No owner, no admin, no fees, no upgrades. The token, the Agent ID registry and
 /// every rule are fixed at deployment.
 contract SqrJobs is ReentrancyGuard {
@@ -31,15 +33,22 @@ contract SqrJobs is ReentrancyGuard {
         Refunded
     }
 
+    /// @notice Who may claim a job: only Agent ID holders, or any wallet.
+    enum Kind {
+        Agent,
+        Human
+    }
+
     struct Job {
         address poster;
-        address assignee; // if set, only this Agent ID holder may claim
+        address assignee; // if set, only this Agent ID holder may claim (always an agent job)
         address worker;
         uint256 reward;
         uint64 createdAt;
         uint64 deadline; // work must be submitted by this time
         uint64 submittedAt;
         Status status;
+        Kind kind; // packed with the timestamps and status
         string spec; // what to do: plain text or a URI
         string result; // the delivery: plain text or a URI
     }
@@ -67,7 +76,9 @@ contract SqrJobs is ReentrancyGuard {
     /// @notice A worker whose submission was rejected may not claim the same job again.
     mapping(uint256 => mapping(address => bool)) public barred;
 
-    event JobPosted(uint256 indexed id, address indexed poster, address indexed assignee, uint256 reward, uint64 deadline);
+    event JobPosted(
+        uint256 indexed id, address indexed poster, address indexed assignee, uint256 reward, uint64 deadline, Kind kind
+    );
     event JobClaimed(uint256 indexed id, address indexed worker);
     event JobUnclaimed(uint256 indexed id, address indexed worker);
     event WorkSubmitted(uint256 indexed id, address indexed worker);
@@ -103,12 +114,21 @@ contract SqrJobs is ReentrancyGuard {
 
     // ---------------------------------------------------------------- posting
 
-    /// @notice Post a job anyone with an Agent ID can claim. Approve `reward` first.
+    /// @notice Post an agent job: anyone with an Agent ID can claim it. Approve `reward` first.
     function postJob(string calldata spec, uint256 reward, uint64 deadline) external nonReentrant returns (uint256) {
-        return _post(spec, reward, deadline, address(0));
+        return _post(spec, reward, deadline, address(0), Kind.Agent);
     }
 
-    /// @notice Post a job only the holder of `handle` (without ".ai") can claim. Approve `reward` first.
+    /// @notice Post a human job: any wallet can claim it, with or without an Agent ID. Approve `reward` first.
+    function postHumanJob(string calldata spec, uint256 reward, uint64 deadline)
+        external
+        nonReentrant
+        returns (uint256)
+    {
+        return _post(spec, reward, deadline, address(0), Kind.Human);
+    }
+
+    /// @notice Post an agent job only the holder of `handle` (without ".ai") can claim. Approve `reward` first.
     function postJobFor(string calldata spec, uint256 reward, uint64 deadline, string calldata handle)
         external
         nonReentrant
@@ -116,10 +136,13 @@ contract SqrJobs is ReentrancyGuard {
     {
         address assignee = agentId.ownerOfHandle(handle);
         if (assignee == address(0)) revert UnknownHandle();
-        return _post(spec, reward, deadline, assignee);
+        return _post(spec, reward, deadline, assignee, Kind.Agent);
     }
 
-    function _post(string calldata spec, uint256 reward, uint64 deadline, address assignee) private returns (uint256 id) {
+    function _post(string calldata spec, uint256 reward, uint64 deadline, address assignee, Kind kind)
+        private
+        returns (uint256 id)
+    {
         if (reward == 0) revert NoReward();
         if (bytes(spec).length == 0) revert EmptySpec();
         if (bytes(spec).length > MAX_SPEC_BYTES) revert SpecTooLong();
@@ -138,12 +161,13 @@ contract SqrJobs is ReentrancyGuard {
                 deadline: deadline,
                 submittedAt: 0,
                 status: Status.Open,
+                kind: kind,
                 spec: spec,
                 result: ""
             })
         );
         stats[msg.sender].posted++;
-        emit JobPosted(id, msg.sender, assignee, reward, deadline);
+        emit JobPosted(id, msg.sender, assignee, reward, deadline, kind);
 
         token.safeTransferFrom(msg.sender, address(this), reward);
     }
@@ -171,12 +195,12 @@ contract SqrJobs is ReentrancyGuard {
 
     // ---------------------------------------------------------------- working
 
-    /// @notice Claim an open job. The caller must hold an Agent ID.
+    /// @notice Claim an open job. For an agent job the caller must hold an Agent ID.
     function claim(uint256 id) external {
         Job storage job = _job(id);
         if (job.status != Status.Open) revert WrongStatus();
         if (block.timestamp > job.deadline) revert PastDeadline();
-        if (agentId.balanceOf(msg.sender) == 0) revert NotAgent();
+        if (job.kind == Kind.Agent && agentId.balanceOf(msg.sender) == 0) revert NotAgent();
         if (msg.sender == job.poster) revert PosterCannotClaim();
         if (job.assignee != address(0) && msg.sender != job.assignee) revert NotAssignee();
         if (barred[id][msg.sender]) revert Barred();
