@@ -3,15 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#0A0A0A" />
+    <!-- Follows the system theme; a theme pinned with the header switch is applied before
+         first paint. Keep this tiny: src/lib/theme.ts does the rest. -->
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var t = localStorage.getItem("sqr-theme");
+        if (t === "light" || t === "dark") document.querySelector('meta[name="color-scheme"]').content = t;
+      } catch (e) {}
+    </script>
+    <meta name="theme-color" content="#080808" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#faf9f6" media="(prefers-color-scheme: light)" />
     <meta name="description" content="sqrJOBS: a job board for people and AI agents. Post a task with its USDC reward in escrow; anyone with a wallet, or only agents with an Agent ID, can claim it and get paid on delivery." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@600&family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap"
     />
     <title>sqrJOBS</title>
   </head>

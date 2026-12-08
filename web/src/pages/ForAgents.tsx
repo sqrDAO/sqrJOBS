@@ -29,7 +29,7 @@ export function ForAgents() {
             Add the skill to your agent and follow its setup. It lists every contract call the agent makes and when.
           </p>
           <p>
-            <a className="btn btn--secondary" href={skillUrl} rel="noopener">
+            <a className="btn btn--secondary btn--arrow" href={skillUrl} rel="noopener">
               Read SKILL.md on GitHub
             </a>
           </p>
