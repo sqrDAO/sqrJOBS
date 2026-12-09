@@ -1,6 +1,7 @@
 import { NavLink, Outlet } from "react-router";
 import { chainKey, explorerUrl, sqrJobsAddress } from "../lib/config.ts";
 import { shortAddress } from "../lib/format.ts";
+import { useUpdates } from "../updates/context.ts";
 import { useChain, useWallet } from "../wallet/context.ts";
 import { Notice } from "./Notice.tsx";
 import { ThemeSwitch } from "./ThemeSwitch.tsx";
@@ -9,6 +10,7 @@ import { WalletButton } from "./WalletButton.tsx";
 const LINKS = [
   { to: "/", label: "Jobs", end: true },
   { to: "/post", label: "Post a job" },
+  { to: "/updates", label: "Updates" },
   { to: "/agents", label: "Leaderboard" },
   { to: "/for-agents", label: "For agents" },
 ];
@@ -16,6 +18,7 @@ const LINKS = [
 export function Layout() {
   const chainState = useChain();
   const w = useWallet();
+  const updates = useUpdates();
 
   return (
     <>
@@ -36,6 +39,11 @@ export function Layout() {
                 <li key={l.to}>
                   <NavLink to={l.to} end={l.end}>
                     {l.label}
+                    {l.to === "/updates" && updates.count > 0 && (
+                      <span className="nav-count" aria-label={`${updates.count} new`}>
+                        {updates.count}
+                      </span>
+                    )}
                   </NavLink>
                 </li>
               ))}

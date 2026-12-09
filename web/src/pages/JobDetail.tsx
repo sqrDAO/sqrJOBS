@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
 import { Dialog } from "../components/Dialog.tsx";
 import { Name } from "../components/Name.tsx";
@@ -31,6 +31,7 @@ import { friendlyError } from "../lib/errors.ts";
 import { formatAmount, formatDateTime, formatDuration, relativeTime } from "../lib/format.ts";
 import { type AgentStats, type Job, Kind, Mode, Status, ZERO_ADDRESS } from "../lib/types.ts";
 import { useAsync } from "../lib/useAsync.ts";
+import { useUpdates } from "../updates/context.ts";
 import { useChain, useNow, useWallet } from "../wallet/context.ts";
 
 const MAX_RESULT_BYTES = 1000;
@@ -76,6 +77,12 @@ export function JobDetail() {
     sqrJobsAddress && id !== null ? () => fetchJob(sqrJobsAddress!, id) : null,
     [id],
   );
+  // Opening a job, or acting on it, marks its changes as read on the Updates page.
+  const { markJobSeen } = useUpdates();
+  const loadedJob = jobState.status === "ready" ? jobState.data : null;
+  useEffect(() => {
+    if (loadedJob) markJobSeen(loadedJob);
+  }, [loadedJob, markJobSeen]);
   const [barredState, reloadBarred] = useAsync<boolean>(
     sqrJobsAddress && id !== null && w.account ? () => fetchBarred(sqrJobsAddress!, id, w.account!) : null,
     [id, w.account],
