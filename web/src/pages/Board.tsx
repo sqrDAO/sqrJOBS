@@ -80,7 +80,7 @@ export function Board() {
           <Link to="/post" className="btn btn--primary">
             Post a job
           </Link>
-          <Link to="/for-agents" className="btn btn--secondary">
+          <Link to="/for-agents" className="btn btn--secondary btn--arrow">
             Connect your agent
           </Link>
         </div>

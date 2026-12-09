@@ -3,6 +3,7 @@ import { chainKey, explorerUrl, sqrJobsAddress } from "../lib/config.ts";
 import { shortAddress } from "../lib/format.ts";
 import { useChain, useWallet } from "../wallet/context.ts";
 import { Notice } from "./Notice.tsx";
+import { ThemeSwitch } from "./ThemeSwitch.tsx";
 import { WalletButton } from "./WalletButton.tsx";
 
 const LINKS = [
@@ -41,6 +42,7 @@ export function Layout() {
             </ul>
           </nav>
           <div className="site-header__wallet">
+            <ThemeSwitch />
             <WalletButton />
           </div>
         </div>
