@@ -657,12 +657,14 @@ h2.label {
 }
 .job-card__top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-sm);
 }
 .job-card__top .label {
   margin: 0;
+  white-space: nowrap;
+  line-height: 1.6;
   color: var(--color-text-2);
 }
 .job-card__title {

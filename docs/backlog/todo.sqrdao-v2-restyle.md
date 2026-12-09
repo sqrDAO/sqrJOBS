@@ -22,7 +22,9 @@ Make `web/` look like the new sqrdao.com (sqrDES v2): monochrome, Inter only, sq
 
 ## Verify
 
-- [ ] Web lint, test and build are green.
-- [ ] Board, job page, Post a job, Leaderboard and For agents render in light and dark at 1440 and 375.
-- [ ] The switch pins the opposite theme, and switching back to the system's theme clears the pin.
-- [ ] Focus rings are visible in both themes.
+- [x] Web lint, test and build are green.
+- [x] Board, job page, Post a job, Leaderboard and For agents render in light and dark at 1440 and 375.
+- [x] The switch pins the opposite theme, and switching back to the system's theme clears the pin.
+- [x] Focus rings are visible in both themes.
+- [x] Job cards, the job page (applicants, timeline, notices) and the submit, apply, drop and reject dialogs checked on a local Hardhat node with `dev-seed`, light and dark. The job number in a card header no longer wraps when a pick chip is present.
+- [x] `docs/screenshots/` retaken in the new look.
