@@ -116,7 +116,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
       known.add(u.key);
       if (!notifyOn || permission() !== "granted" || document.visibilityState === "visible") continue;
       try {
-        const n = new Notification("sqrJOBS", { body: u.text, tag: u.key, icon: "/favicon.svg" });
+        const n = new Notification("sqrJOBS", { body: u.text, tag: u.key, icon: "/favicon/android-chrome-192x192.png" });
         n.onclick = () => {
           window.focus();
           navigate(`/jobs/${u.jobId}`);
