@@ -169,7 +169,7 @@ describe("availableActions", () => {
     expect(availableActions(j, viewer(POSTER), NOW).actions).toEqual(["pick"]);
     expect(availableActions(job({ status: Status.Claimed, worker: WORKER, assignee: WORKER }), viewer(POSTER), NOW).actions).toEqual([]);
     expect(availableActions(j, viewer(OTHER), NOW).actions).toEqual([]);
-    expect(availableActions(j, viewer(WORKER), NOW + 86401).actions).toEqual(["unclaim", "refund"]);
+    expect(availableActions(j, viewer(WORKER), NOW + 86401).actions).toEqual(["refund"]);
   });
   it("handles the review window", () => {
     const j = job({ status: Status.Submitted, worker: WORKER, submittedAt: NOW, result: "done" });
@@ -322,5 +322,23 @@ describe("pick mode and dropping workers", () => {
     const j = job({ status: Status.Submitted, worker: WORKER, submittedAt: NOW - 10, dropAvailableAt: 0 });
     expect(dropState(j, NOW + 10 * 86400)).toBeNull();
     expect(availableActions(j, viewer(POSTER), NOW).actions).not.toContain("drop");
+  });
+  it("hides unclaim at the grace boundary and after deadline, and hides drop after deadline", () => {
+    const j = job({ status: Status.Claimed, worker: WORKER, claimedAt: NOW - 100, dropAvailableAt: NOW + 50 });
+    expect(availableActions(j, viewer(WORKER), NOW + 49).actions).toEqual(["submit", "unclaim"]);
+    expect(availableActions(j, viewer(WORKER), NOW + 50).actions).toEqual(["submit"]);
+    expect(availableActions(j, viewer(WORKER), j.deadline + 1).actions).toEqual(["refund"]);
+
+    expect(dropState(j, j.deadline)).toEqual({ allowed: true, at: NOW + 50 });
+    expect(availableActions(j, viewer(POSTER), j.deadline).actions).toEqual(["drop", "pick"]);
+    expect(dropState(j, j.deadline + 1)).toBeNull();
+    expect(availableActions(j, viewer(POSTER), j.deadline + 1).actions).toEqual(["refund"]);
+  });
+  it("hides cancel after a rejected submission and lets a rejected single-assignee job switch to pick", () => {
+    const reopened = job({ hadSubmission: true });
+    expect(availableActions(reopened, viewer(POSTER), NOW).actions).toEqual(["pick"]);
+
+    const assignedReopened = job({ assignee: WORKER, hadSubmission: true });
+    expect(availableActions(assignedReopened, viewer(POSTER), NOW).actions).toEqual(["pick"]);
   });
 });

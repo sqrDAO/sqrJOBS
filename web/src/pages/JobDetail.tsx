@@ -23,6 +23,7 @@ import {
   fetchApplicationNotes,
   fetchApplied,
   fetchBarred,
+  fetchHadSubmission,
   fetchJob,
   fetchStats,
 } from "../lib/api.ts";
@@ -87,6 +88,12 @@ export function JobDetail() {
     sqrJobsAddress && id !== null && w.account ? () => fetchBarred(sqrJobsAddress!, id, w.account!) : null,
     [id, w.account],
   );
+  const [hadSubmissionState] = useAsync<boolean>(
+    sqrJobsAddress && id !== null && loadedJob?.status === Status.Open
+      ? () => fetchHadSubmission(sqrJobsAddress!, id)
+      : null,
+    [id, loadedJob?.status],
+  );
 
   const posterAddr = jobState.status === "ready" ? jobState.data.poster : null;
   const workerAddr = jobState.status === "ready" && jobState.data.worker !== ZERO_ADDRESS ? jobState.data.worker : null;
@@ -134,7 +141,10 @@ export function JobDetail() {
     );
   }
 
-  const job = jobState.data;
+  const job: Job = {
+    ...jobState.data,
+    hadSubmission: hadSubmissionState.status === "ready" ? hadSubmissionState.data : false,
+  };
   const { decimals, symbol } = chainState.meta;
   const reward = `${formatAmount(job.reward, decimals)} ${symbol}`;
   const viewer = {

@@ -62,6 +62,8 @@ export interface Job {
   applicantCount: number;
   /** When the poster may drop the current worker; 0 if there is no worker who has yet to submit. */
   dropAvailableAt: number;
+  /** Whether this job has ever received a submission (blocks cancel after reject on v4). */
+  hadSubmission?: boolean;
   status: Status;
   spec: string;
   result: string;

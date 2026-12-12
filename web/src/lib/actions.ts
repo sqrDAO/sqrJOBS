@@ -78,7 +78,7 @@ export function roleOf(job: Job, viewer: Viewer): Role {
 
 /** Whether the poster may drop the current worker at `now`, and from when. */
 export function dropState(job: Job, now: number): { allowed: boolean; at: number } | null {
-  if (job.status !== Status.Claimed || job.dropAvailableAt === 0) return null;
+  if (job.status !== Status.Claimed || job.dropAvailableAt === 0 || now > job.deadline) return null;
   return { allowed: now >= job.dropAvailableAt, at: job.dropAvailableAt };
 }
 
@@ -113,12 +113,13 @@ export function availableActions(job: Job, viewer: Viewer, now: number): Availab
       claimBlocker = blocker();
       if (!claimBlocker) actions.push(pick ? "apply" : "claim");
       if (isPoster && canSwitchToPick(job, now)) actions.push("pick");
-      if (isPoster) actions.push("cancel");
+      if (isPoster && !job.hadSubmission) actions.push("cancel");
       break;
     }
     case Status.Claimed: {
+      const beforeGrace = job.dropAvailableAt === 0 || now < job.dropAvailableAt;
       if (isWorker && beforeDeadline) actions.push("submit");
-      if (isWorker) actions.push("unclaim");
+      if (isWorker && beforeDeadline && beforeGrace) actions.push("unclaim");
       if (isPoster && dropState(job, now)?.allowed) actions.push("drop");
       if (isPoster && canSwitchToPick(job, now)) actions.push("pick");
       // Pick mode keeps taking applications while someone works on it, as backups.
@@ -150,7 +151,7 @@ export function availableActions(job: Job, viewer: Viewer, now: number): Availab
 export function canSwitchToPick(job: Job, now: number): boolean {
   return (
     job.mode === Mode.Open &&
-    job.assignee === ZERO_ADDRESS &&
+    (job.assignee === ZERO_ADDRESS || (job.status === Status.Open && Boolean(job.hadSubmission))) &&
     (job.status === Status.Open || job.status === Status.Claimed) &&
     now <= job.deadline
   );

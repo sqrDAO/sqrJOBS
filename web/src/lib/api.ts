@@ -34,6 +34,15 @@ export async function fetchBarred(address: Address, id: bigint, who: Address): P
   return publicClient.readContract({ address, abi: sqrJobsAbi, functionName: "barred", args: [id, who] });
 }
 
+export async function fetchHadSubmission(address: Address, id: bigint): Promise<boolean> {
+  try {
+    return await publicClient.readContract({ address, abi: sqrJobsAbi, functionName: "hadSubmission", args: [id] });
+  } catch {
+    // sqrjobs-v3 does not expose hadSubmission; fall back to false until v4 is deployed.
+    return false;
+  }
+}
+
 export async function fetchStats(address: Address, who: Address): Promise<AgentStats> {
   const [posted, paidOut, rejectionsGiven, completed, rejected, dropsGiven, dropped] = await publicClient.readContract({
     address,
