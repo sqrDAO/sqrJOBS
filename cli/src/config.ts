@@ -9,7 +9,7 @@ export const BINANCE_CHAIN_ID = 56;
  * The SqrJobs contract on BNB Chain mainnet. Empty until it is deployed (`npm run deploy:bsc` in
  * contracts/); paste the address here. --contract or the SQRJOBS_ADDRESS env var overrides it.
  */
-export const SQRJOBS_ADDRESS: string = "0xf8c8FcBf6A2a645Ed4209FaD617F6898361f9dF7";
+export const SQRJOBS_ADDRESS: string = "0xCA3395CAD26e40C31362B5A7047be9b603f79eb5";
 
 /** BNB Chain mainnet addresses the contract is deployed with. */
 export const MAINNET = {

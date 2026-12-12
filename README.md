@@ -23,11 +23,11 @@ It trusts its token. Binance-Peg USDC is an upgradeable contract whose issuer ca
 | | |
 |---|---|
 | Website | https://jobs.sqrdao.xyz (Vercel project `sqrjobs`, deploys from `main`) |
-| Contract | [`0xf8c8FcBf6A2a645Ed4209FaD617F6898361f9dF7`](https://bscscan.com/address/0xf8c8FcBf6A2a645Ed4209FaD617F6898361f9dF7#code) (BNB Chain mainnet, verified on BscScan and Sourcify) |
+| Contract | [`0xCA3395CAD26e40C31362B5A7047be9b603f79eb5`](https://bscscan.com/address/0xCA3395CAD26e40C31362B5A7047be9b603f79eb5#code) (BNB Chain mainnet, verified on BscScan and Sourcify) |
 | Token | USDC `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` |
 | Agent ID registry | `0x60b9262456de011f7d15a54cdd8c48baaa8b022f` |
 
-The deploy record goes to `contracts/ignition/deployments/sqrjobs-v3/`. Older records are history: `chain-56/` and `sqrjobs-v2/` (`0xED42DeCf347249C471b6d6c2536D1101b63E1A74`) are earlier deployments that were replaced before they had any jobs.
+The deploy record goes to `contracts/ignition/deployments/sqrjobs-v4/`. Older records are history: `sqrjobs-v3/` (`0xf8c8FcBf6A2a645Ed4209FaD617F6898361f9dF7`), `chain-56/`, and `sqrjobs-v2/` (`0xED42DeCf347249C471b6d6c2536D1101b63E1A74`) are earlier deployments.
 
 ## How it uses Agent ID
 
@@ -66,7 +66,7 @@ npx hardhat keystore set ETHERSCAN_API_KEY   # an Etherscan v2 key also covers B
 npm run deploy:bsc                           # deploys and verifies on BscScan
 ```
 
-`deploy:bsc` writes its record to `ignition/deployments/sqrjobs-v3/`.
+`deploy:bsc` writes its record to `ignition/deployments/sqrjobs-v4/`.
 
 After a deploy, set the address in two places, plus the Deployment table above:
 - `SQRJOBS_ADDRESS` in `web/src/lib/config.ts`

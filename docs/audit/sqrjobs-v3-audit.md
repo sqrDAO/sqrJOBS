@@ -14,7 +14,7 @@
 | Agent ID Registry | SPACE ID Agent ID `0x60b9262456de011f7d15a54cdd8c48baaa8b022f` |
 | Regression Test Suite | [`contracts/test/SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol) |
 
-> **Immutability & ABI Note:** `sqrjobs-v3` on BNB Chain mainnet has no owner, no admin keys, no fees, and no upgradeability. The fixes applied in this PR apply to the next deployment (**`sqrjobs-v4`**); [`abi/`](../../abi) reflects the unreleased `v4` contract while `web/` (`fetchHadSubmission`) falls back to `false` on `v3` until `sqrjobs-v4` is deployed and `SQRJOBS_ADDRESS` is updated.
+> **Immutability & Deployment Note:** `sqrjobs-v3` (`0xf8c8FcBf6A2a645Ed4209FaD617F6898361f9dF7`) on BNB Chain mainnet has no owner, no admin keys, no fees, and no upgradeability. The fixes below were deployed as **`sqrjobs-v4`** at [`0xCA3395CAD26e40C31362B5A7047be9b603f79eb5`](https://bscscan.com/address/0xCA3395CAD26e40C31362B5A7047be9b603f79eb5#code) (verified on BscScan & Sourcify).
 
 ---
 
@@ -57,14 +57,14 @@
 
 | ID | Severity | Title | Location | Status |
 |---|---|---|---|---|
-| **M-01** | Medium | `unclaim` front-runs `dropWorker` to evade drop stats and defeat atomic `toPick` | `SqrJobs.sol:306-313, 320-332` | Fixed (unreleased) |
-| **M-02** | Medium | Poster free-work extraction via `reject()` → `cancel()` and `dropWorker()` front-running `submit()` | `SqrJobs.sol:224-231, 320-332, 391-404` | Partially fixed (unreleased) |
-| **M-03** | Medium | Push-based `safeTransfer` causes settlement/refund DoS on USDC pause or blacklist | `SqrJobs.sol:230, 241, 419` | Deferred (architectural `v4`) |
-| **L-01** | Low | `dropWorker` allowed after `job.deadline`, reopening an expired job | `SqrJobs.sol:320-332` | Fixed (unreleased) |
-| **L-02** | Low | `uint256` addition overflow in `getJobs` and `getApplicants` pagination | `SqrJobs.sol:451, 464` | Fixed (unreleased) |
+| **M-01** | Medium | `unclaim` front-runs `dropWorker` to evade drop stats and defeat atomic `toPick` | `SqrJobs.sol:306-313, 320-332` | Fixed in `sqrjobs-v4` |
+| **M-02** | Medium | Poster free-work extraction via `reject()` → `cancel()` and `dropWorker()` front-running `submit()` | `SqrJobs.sol:224-231, 320-332, 391-404` | Partially fixed in `sqrjobs-v4` |
+| **M-03** | Medium | Push-based `safeTransfer` causes settlement/refund DoS on USDC pause or blacklist | `SqrJobs.sol:230, 241, 419` | Deferred (architectural `v5`) |
+| **L-01** | Low | `dropWorker` allowed after `job.deadline`, reopening an expired job | `SqrJobs.sol:320-332` | Fixed in `sqrjobs-v4` |
+| **L-02** | Low | `uint256` addition overflow in `getJobs` and `getApplicants` pagination | `SqrJobs.sol:451, 464` | Fixed in `sqrjobs-v4` |
 | **L-03** | Low | `postJobFor` / `postJobForWallet` job permanently deadlocks in `Open` after `unclaim`/`drop`/`reject` | `SqrJobs.sol:256, 269, 310, 326, 397` | By design (`cancel` is intended path) |
-| **L-04** | Low | `WorkerDropped` event emits `toPick = true` even when job is already `Mode.Pick` | `SqrJobs.sol:330-331` | Fixed (unreleased) |
-| **I-01** | Informational | Missing constructor zero-address checks, non-FoT assumption, unrecoverable direct transfers | `SqrJobs.sol:156-159, 220` | Fixed (unreleased; zero-address check) |
+| **L-04** | Low | `WorkerDropped` event emits `toPick = true` even when job is already `Mode.Pick` | `SqrJobs.sol:330-331` | Fixed in `sqrjobs-v4` |
+| **I-01** | Informational | Missing constructor zero-address checks, non-FoT assumption, unrecoverable direct transfers | `SqrJobs.sol:156-159, 220` | Fixed in `sqrjobs-v4` (zero-address check) |
 | **NV-01** | Needs Validation | Verify SPACE ID Agent ID registry transferability, revocation, and `handleOf` gas bounds | `SqrJobs.sol:9-13, 179, 337, 490` | External check |
 | **NV-02** | Needs Validation | Verify deployed `sqrjobs-v3` bytecode & Binance-Peg USDC proxy/admin controls on BSC | BSC Mainnet | External check |
 
