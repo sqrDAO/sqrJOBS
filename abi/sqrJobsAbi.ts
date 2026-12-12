@@ -23,6 +23,11 @@ export const sqrJobsAbi = [
   },
   {
     "inputs": [],
+    "name": "AlreadySubmitted",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "BadDeadline",
     "type": "error"
   },
@@ -44,6 +49,11 @@ export const sqrJobsAbi = [
   {
     "inputs": [],
     "name": "EmptySpec",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "GraceElapsed",
     "type": "error"
   },
   {
@@ -155,6 +165,11 @@ export const sqrJobsAbi = [
   {
     "inputs": [],
     "name": "WrongStatus",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "ZeroAddress",
     "type": "error"
   },
   {
@@ -991,6 +1006,25 @@ export const sqrJobsAbi = [
         "internalType": "struct SqrJobs.JobView[]",
         "name": "out",
         "type": "tuple[]"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "name": "hadSubmission",
+    "outputs": [
+      {
+        "internalType": "bool",
+        "name": "",
+        "type": "bool"
       }
     ],
     "stateMutability": "view",

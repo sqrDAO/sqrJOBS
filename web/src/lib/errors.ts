@@ -26,6 +26,9 @@ const CONTRACT_ERRORS: Record<string, string> = {
   NotExpired: "The deadline has not passed yet.",
   ReviewOpen: "The review period is still running.",
   ReviewClosed: "The 3-day review period is over.",
+  ZeroAddress: "A required contract address cannot be the zero address.",
+  GraceElapsed: "The grace period is over, so you can no longer give this job back.",
+  AlreadySubmitted: "This job already had a submission and cannot be cancelled. Refund it after the deadline if uncompleted.",
   ERC20InsufficientBalance: "Your USDC balance is too low.",
   ERC20InsufficientAllowance: "The USDC approval is lower than the reward.",
 };

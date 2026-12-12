@@ -103,6 +103,8 @@ contract SqrJobs is ReentrancyGuard {
     mapping(uint256 => mapping(address => bool)) public barred;
     /// @notice Pick mode: whether a wallet applied for a job.
     mapping(uint256 => mapping(address => bool)) public applied;
+    /// @notice Whether a job has ever received a submission (blocks immediate cancel after reject).
+    mapping(uint256 => bool) public hadSubmission;
     mapping(uint256 => address[]) private _applicants;
 
     event JobPosted(
@@ -152,8 +154,12 @@ contract SqrJobs is ReentrancyGuard {
     error TooEarly();
     error ReviewOpen();
     error ReviewClosed();
+    error ZeroAddress();
+    error GraceElapsed();
+    error AlreadySubmitted();
 
     constructor(IERC20 token_, IAgentID agentId_) {
+        if (address(token_) == address(0) || address(agentId_) == address(0)) revert ZeroAddress();
         token = token_;
         agentId = agentId_;
     }
@@ -220,11 +226,12 @@ contract SqrJobs is ReentrancyGuard {
         token.safeTransferFrom(msg.sender, address(this), reward);
     }
 
-    /// @notice Cancel a job nobody is working on and get the reward back.
+    /// @notice Cancel a job nobody is working on (and with no prior submission) and get the reward back.
     function cancel(uint256 id) external nonReentrant {
         Job storage job = _job(id);
         if (msg.sender != job.poster) revert NotPoster();
         if (job.status != Status.Open) revert WrongStatus();
+        if (hadSubmission[id]) revert AlreadySubmitted();
         job.status = Status.Cancelled;
         emit JobCancelled(id);
         token.safeTransfer(job.poster, job.reward);
@@ -307,28 +314,32 @@ contract SqrJobs is ReentrancyGuard {
         Job storage job = _job(id);
         if (job.status != Status.Claimed) revert WrongStatus();
         if (msg.sender != job.worker) revert NotWorker();
+        if (block.timestamp > job.deadline) revert PastDeadline();
+        if (block.timestamp >= _dropAt(job)) revert GraceElapsed();
         barred[id][msg.sender] = true;
         _clearWorker(job);
         emit JobUnclaimed(id, msg.sender);
     }
 
     /// @notice The poster removes a worker who has submitted nothing, once `dropAvailableAt` has
-    /// passed. The dropped wallet is barred from the job, and the drop is counted for both sides.
-    /// The job reopens: to the applicants in pick mode; in open mode, to claims, or with `toPick`
-    /// switched to pick mode in the same call, so no other wallet can claim it in between.
-    /// A worker whose result is in review cannot be dropped.
+    /// passed and before `deadline`. The dropped wallet is barred from the job, and the drop is
+    /// counted for both sides. The job reopens: to the applicants in pick mode; in open mode, to
+    /// claims, or with `toPick` switched to pick mode in the same call, so no other wallet can
+    /// claim it in between. A worker whose result is in review cannot be dropped.
     function dropWorker(uint256 id, bool toPick) external {
         Job storage job = _job(id);
         if (msg.sender != job.poster) revert NotPoster();
         if (job.status != Status.Claimed) revert WrongStatus();
+        if (block.timestamp > job.deadline) revert PastDeadline();
         if (block.timestamp < _dropAt(job)) revert TooEarly();
         address worker = job.worker;
         barred[id][worker] = true;
         stats[worker].dropped++;
         stats[msg.sender].dropsGiven++;
         _clearWorker(job);
-        if (toPick && job.mode == Mode.Open) _toPick(id, job);
-        emit WorkerDropped(id, worker, toPick);
+        bool switched = toPick && job.mode == Mode.Open;
+        if (switched) _toPick(id, job);
+        emit WorkerDropped(id, worker, switched);
     }
 
     function _checkEligible(uint256 id, Job storage job, address who) private view {
@@ -369,6 +380,7 @@ contract SqrJobs is ReentrancyGuard {
         if (block.timestamp > job.deadline) revert PastDeadline();
         if (bytes(result).length == 0) revert EmptyResult();
         if (bytes(result).length > MAX_RESULT_BYTES) revert ResultTooLong();
+        hadSubmission[id] = true;
         job.result = result;
         job.submittedAt = uint64(block.timestamp);
         job.status = Status.Submitted;
@@ -448,7 +460,7 @@ contract SqrJobs is ReentrancyGuard {
     function getJobs(uint256 from, uint256 count) external view returns (JobView[] memory out) {
         uint256 len = _jobs.length;
         if (from >= len) return out;
-        uint256 end = from + count > len ? len : from + count;
+        uint256 end = count > len - from ? len : from + count;
         out = new JobView[](end - from);
         for (uint256 i = from; i < end; i++) {
             out[i - from] = _view(i);
@@ -461,7 +473,7 @@ contract SqrJobs is ReentrancyGuard {
         address[] storage list = _applicants[id];
         uint256 len = list.length;
         if (from >= len) return out;
-        uint256 end = from + count > len ? len : from + count;
+        uint256 end = count > len - from ? len : from + count;
         out = new Applicant[](end - from);
         for (uint256 i = from; i < end; i++) {
             out[i - from] = Applicant(list[i], _handle(list[i]));

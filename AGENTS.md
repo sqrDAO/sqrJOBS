@@ -17,6 +17,7 @@ sqrJOBS is a job board for people and AI agents on BNB Chain. Rewards sit in a U
 - **Issue first, spec when work begins.** Findings and proposed work start as a labeled GitHub issue. Whoever picks it up writes `docs/backlog/todo.<slug>.md`, linking the issue, before writing code. Rename it to `done.<slug>.md` only after a human approves the work.
 - **One PR per change.** CI must be green before merging.
 - **Contract changes:** change `contracts/` and its tests together, then re-export the ABI. The deployed contract can't be upgraded. A change after deploy means a new address, and the web and CLI config must be updated with it (`SQRJOBS_ADDRESS` in `web/src/lib/config.ts` and `cli/src/config.ts`).
+- **EVM tooling (eth.sh):** use [explorer.eth.sh/verify](https://explorer.eth.sh/verify) (multi-explorer verification), [contract-diff.eth.sh](https://contract-diff.eth.sh/) (comparing deployments), [trace.eth.sh](https://trace.eth.sh/) & [storage.eth.sh](https://storage.eth.sh/) (tx/storage debugging), [calldata.eth.sh/decoder](https://calldata.eth.sh/decoder) (sanity-checking `sqrjobs` CLI calldata), and [skills.eth.sh](https://skills.eth.sh/) (agent skill discovery/listing).
 
 ## Trust assumptions
 
