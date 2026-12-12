@@ -30,11 +30,15 @@ contract SqrJobsAuditTest is Test {
         ids.register(alice, "alice");
         ids.register(bob, "bob");
         usdc.mint(poster, 1000e18);
+    }
+
+    function _approveExact(uint256 amount) internal {
         vm.prank(poster);
-        usdc.approve(address(jobs), type(uint256).max);
+        usdc.approve(address(jobs), amount);
     }
 
     function test_audit_M01_unclaimRevertsAfterGraceAndDeadline() public {
+        _approveExact(REWARD);
         vm.prank(poster);
         uint256 id = jobs.postJob("Open job", REWARD, uint64(block.timestamp + 2 days), AGENT, OPEN);
 
@@ -58,6 +62,7 @@ contract SqrJobsAuditTest is Test {
         assertEq(uint8(jobs.getJob(id).job.mode), uint8(PICK));
 
         // After deadline, unclaim reverts with PastDeadline.
+        _approveExact(REWARD);
         vm.prank(poster);
         uint256 id2 = jobs.postJob("Short job", REWARD, uint64(block.timestamp + 1 hours), AGENT, OPEN);
         vm.prank(bob);
@@ -69,6 +74,7 @@ contract SqrJobsAuditTest is Test {
     }
 
     function test_audit_M02_cancelRevertsAfterRejectedSubmission() public {
+        _approveExact(REWARD);
         vm.prank(poster);
         uint256 id = jobs.postJob("Deliver report", REWARD, uint64(block.timestamp + 2 days), HUMAN, OPEN);
 
@@ -93,7 +99,37 @@ contract SqrJobsAuditTest is Test {
         assertEq(uint8(jobs.getJob(id).job.status), uint8(SqrJobs.Status.Refunded));
     }
 
+    function test_audit_P1_rejectedAssignedJobCanSwitchToPick() public {
+        _approveExact(REWARD);
+        vm.prank(poster);
+        uint256 id = jobs.postJobFor("For alice first", REWARD, uint64(block.timestamp + 2 days), "alice");
+
+        vm.prank(alice);
+        jobs.claim(id);
+        vm.prank(alice);
+        jobs.submit(id, "https://example.com/attempt");
+
+        vm.startPrank(poster);
+        jobs.reject(id);
+        vm.expectRevert(SqrJobs.AlreadySubmitted.selector);
+        jobs.cancel(id);
+        jobs.switchToPick(id);
+        vm.stopPrank();
+
+        SqrJobs.Job memory j = jobs.getJob(id).job;
+        assertEq(uint8(j.mode), uint8(PICK));
+        assertEq(j.assignee, address(0));
+
+        // Another eligible worker can now apply and be assigned before deadline.
+        vm.prank(bob);
+        jobs.applyForJob(id, "I can finish this");
+        vm.prank(poster);
+        jobs.assign(id, bob);
+        assertEq(jobs.getJob(id).job.worker, bob);
+    }
+
     function test_audit_L01_dropWorkerRevertsPastDeadline() public {
+        _approveExact(REWARD);
         vm.prank(poster);
         uint256 id = jobs.postJob("Expired job", REWARD, uint64(block.timestamp + 2 days), AGENT, OPEN);
 
@@ -108,8 +144,10 @@ contract SqrJobsAuditTest is Test {
     }
 
     function test_audit_L02_paginationDoesNotOverflow() public {
+        _approveExact(REWARD);
         vm.prank(poster);
         uint256 id = jobs.postJob("Pick job", REWARD, uint64(block.timestamp + 2 days), AGENT, PICK);
+        _approveExact(REWARD);
         vm.prank(poster);
         jobs.postJob("Second job", REWARD, uint64(block.timestamp + 2 days), AGENT, OPEN);
 
@@ -123,6 +161,7 @@ contract SqrJobsAuditTest is Test {
     }
 
     function test_audit_L04_dropWorkerEmitsFalseWhenAlreadyPick() public {
+        _approveExact(REWARD);
         vm.prank(poster);
         uint256 id = jobs.postJob("Already pick", REWARD, uint64(block.timestamp + 2 days), AGENT, PICK);
 

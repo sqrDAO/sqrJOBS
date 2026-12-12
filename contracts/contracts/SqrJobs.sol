@@ -251,7 +251,8 @@ contract SqrJobs is ReentrancyGuard {
     /// @notice Switch an open-mode job to pick mode, so the poster chooses the next worker from
     /// applicants. Allowed while a worker holds the job too: it then only changes how the next
     /// worker is found, and stops a worker from handing the job to another wallet of theirs by
-    /// giving it back. Not for jobs posted for one worker.
+    /// giving it back. For jobs posted for one worker, allowed once that worker's submission has
+    /// been rejected (clearing the single-assignee restriction).
     function switchToPick(uint256 id) external {
         Job storage job = _job(id);
         if (msg.sender != job.poster) revert NotPoster();
@@ -260,7 +261,11 @@ contract SqrJobs is ReentrancyGuard {
     }
 
     function _toPick(uint256 id, Job storage job) private {
-        if (job.mode != Mode.Open || job.assignee != address(0)) revert WrongMode();
+        if (job.mode != Mode.Open) revert WrongMode();
+        if (job.assignee != address(0)) {
+            if (!hadSubmission[id] || !barred[id][job.assignee]) revert WrongMode();
+            job.assignee = address(0);
+        }
         job.mode = Mode.Pick;
         emit ModeChanged(id, Mode.Pick);
     }

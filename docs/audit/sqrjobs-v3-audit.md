@@ -12,9 +12,9 @@
 | Mainnet Deployment (`sqrjobs-v3`) | `0xf8c8FcBf6A2a645Ed4209FaD617F6898361f9dF7` (BNB Chain mainnet, verified on BscScan & Sourcify) |
 | Token | Binance-Peg USDC `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` |
 | Agent ID Registry | SPACE ID Agent ID `0x60b9262456de011f7d15a54cdd8c48baaa8b022f` |
-| PoC Test Suite | [`contracts/test/SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol) |
+| Regression Test Suite | [`contracts/test/SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol) |
 
-> **Immutability Note:** `SqrJobs` has no owner, no admin keys, no fees, and no upgradeability. Any code-level fix applies to a future **`sqrjobs-v4`** deployment; operational mitigations are provided for **`sqrjobs-v3`**.
+> **Immutability & ABI Note:** `sqrjobs-v3` on BNB Chain mainnet has no owner, no admin keys, no fees, and no upgradeability. The fixes applied in this PR apply to the next deployment (**`sqrjobs-v4`**); [`abi/`](../../abi) reflects the unreleased `v4` contract while `web/` (`fetchHadSubmission`) falls back to `false` on `v3` until `sqrjobs-v4` is deployed and `SQRJOBS_ADDRESS` is updated.
 
 ---
 
@@ -79,7 +79,7 @@
   1. `stats[worker].dropped` is not incremented (evading the public drop counter).
   2. `job.status` becomes `Status.Open` while `job.mode` remains `Mode.Open`.
   3. The poster's `dropWorker(id, true)` reverts with `WrongStatus()`, defeating the atomic switch to `Mode.Pick` and allowing a Sybil wallet controlled by the attacker to immediately `claim(id)`.
-- **PoC:** `test_audit_M01_unclaimFrontRunsDropWorkerEvadesStatsAndToPick` in [`SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol).
+- **Regression Test (`v4` fix):** `test_audit_M01_unclaimRevertsAfterGraceAndDeadline` in [`SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol).
 - **`sqrjobs-v4` Fix:** Reject `unclaim` once the grace period has passed (or after deadline):
   ```solidity
   function unclaim(uint256 id) external {
@@ -103,7 +103,7 @@
 - **Description:** Two paths allow a malicious poster to obtain delivered work without paying:
   1. **Post-submission `reject()` → `cancel()`:** Once a worker calls `submit(id, result)`, `job.result` is public on-chain. Within `REVIEW_PERIOD`, the poster can call `reject(id)` (which clears the worker and sets `job.status = Status.Open`) and immediately call `cancel(id)` in the next transaction or same block to recover 100% of `job.reward`. The only on-chain consequence is `stats[poster].rejectionsGiven++`, which is trivially bypassed with a fresh wallet.
   2. **Pre-submission `dropWorker()` front-running `submit()`:** After `_dropAt(job)` passes, a poster watching the mempool for `submit(id, result)` can front-run with `dropWorker(id, true)` + `cancel(id)`. The worker's `submit` reverts with `WrongStatus()`, while `result` remains visible in the reverted transaction's calldata (acknowledged in [`README.md`](../../README.md#L15)).
-- **PoC:** `test_audit_M02_rejectThenCancelExtractsWorkForZeroCost` in [`SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol).
+- **Regression Tests (`v4` fix):** `test_audit_M02_cancelRevertsAfterRejectedSubmission` and `test_audit_P1_rejectedAssignedJobCanSwitchToPick` in [`SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol).
 - **`sqrjobs-v4` Fix:**
   - For `reject()` → `cancel()`: Disallow `cancel(id)` once a job has received a submission (or require a cooldown / partial non-refundable fee or opt-in dispute resolver before a poster can withdraw funds after a rejection).
   - For `dropWorker()` front-running `submit()`: Use a two-step drop (`requestDrop(id)` starting a short challenge window, e.g. 15–30 minutes, during which `submit` cancels the drop) or commit-reveal for submissions.
@@ -123,7 +123,7 @@
 ### [L-01] `dropWorker` allowed after `job.deadline`, reopening an expired job
 - **Location:** `SqrJobs.sol:320-332` (`dropWorker`)
 - **Description:** `dropWorker` checks `block.timestamp < _dropAt(job)` but does not check `block.timestamp > job.deadline`. If a worker claimed a job and never submitted, the poster can still call `dropWorker(id, toPick)` after `job.deadline` has passed. This increments `stats[worker].dropped` and `stats[poster].dropsGiven`, transitions the expired job back to `Status.Open`, and emits `WorkerDropped` (and `ModeChanged` if `toPick` is true), even though no one can ever `claim`, `assign`, or `submit` on an expired job.
-- **PoC:** `test_audit_L01_dropWorkerSucceedsPastDeadline` in [`SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol).
+- **Regression Test (`v4` fix):** `test_audit_L01_dropWorkerRevertsPastDeadline` in [`SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol).
 - **`sqrjobs-v4` Fix:** Add `if (block.timestamp > job.deadline) revert PastDeadline();` in `dropWorker`. Once `deadline` has passed, `refund(id)` is the intended terminal transition.
 
 ---
@@ -131,7 +131,7 @@
 ### [L-02] `uint256` addition overflow in `getJobs` and `getApplicants` pagination
 - **Location:** `SqrJobs.sol:451` (`getJobs`), `SqrJobs.sol:464` (`getApplicants`)
 - **Description:** Both view functions compute `uint256 end = from + count > len ? len : from + count;`. When `from < len` and `count` is large enough that `from + count` exceeds `type(uint256).max`, Solidity `0.8.28` checked arithmetic reverts with Panic `0x11` instead of clipping `end` to `len`.
-- **PoC:** `test_audit_L02_paginationOverflowInGetJobsAndGetApplicants` in [`SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol).
+- **Regression Test (`v4` fix):** `test_audit_L02_paginationDoesNotOverflow` in [`SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol).
 - **`sqrjobs-v4` Fix:** Compute `uint256 end = count > len - from ? len : from + count;`.
 
 ---
@@ -139,7 +139,7 @@
 ### [L-03] `postJobFor` / `postJobForWallet` job permanently deadlocks in `Status.Open` after `unclaim`, `dropWorker`, or `reject`
 - **Location:** `SqrJobs.sol:256` (`_toPick`), `SqrJobs.sol:269` (`claim`), `SqrJobs.sol:310`, `326`, `397` (`barred`)
 - **Description:** When a job is created via `postJobFor` or `postJobForWallet`, `job.assignee` is set to a single address. If that assignee calls `unclaim`, is dropped via `dropWorker`, or is rejected via `reject`, `barred[id][assignee]` becomes `true` and the job returns to `Status.Open`. Because `claim` enforces `msg.sender == job.assignee` and `_toPick` reverts if `job.assignee != address(0)`, no wallet can ever claim the job and the poster cannot switch it to `Pick` mode. The reward remains locked until `cancel` (by poster) or `refund` (after deadline).
-- **PoC:** `test_audit_L03_assignedJobDeadlocksAfterUnclaim` in [`SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol).
+- **Existing & Regression Tests:** `test_postJobForWallet` in [`SqrJobs.t.sol`](../../contracts/test/SqrJobs.t.sol) (drop path) and `test_audit_P1_rejectedAssignedJobCanSwitchToPick` in [`SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol) (rejected submission can switch to pick mode).
 - **`sqrjobs-v4` Fix:** Either allow the poster to clear `job.assignee = address(0)` / switch to `Mode.Pick` once `barred[id][job.assignee]` is `true`, or document `cancel(id)` as the explicit recovery path.
 - **`sqrjobs-v3` Mitigation:** If an assigned worker unclaims, is dropped, or is rejected on `sqrjobs-v3`, the poster should call `cancel(id)` and re-post.
 
@@ -148,7 +148,7 @@
 ### [L-04] `WorkerDropped` event emits `toPick = true` even when job is already `Mode.Pick`
 - **Location:** `SqrJobs.sol:330-331`
 - **Description:** `dropWorker(id, true)` only switches the job's mode when `job.mode == Mode.Open`, but emits `emit WorkerDropped(id, worker, toPick);` using the raw caller argument. Off-chain indexers reading `WorkerDropped` see `toPick = true` even when the job was already in `Mode.Pick`.
-- **PoC:** `test_audit_L04_dropWorkerEmitsToPickTrueWhenAlreadyPick` in [`SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol).
+- **Regression Test (`v4` fix):** `test_audit_L04_dropWorkerEmitsFalseWhenAlreadyPick` in [`SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol).
 - **`sqrjobs-v4` Fix:** Compute `bool switched = toPick && job.mode == Mode.Open;`, call `_toPick(id, job)` if `switched`, and emit `WorkerDropped(id, worker, switched)`.
 
 ---
@@ -159,6 +159,7 @@
   1. `constructor` does not check `address(token_) != address(0)` or `address(agentId_) != address(0)`.
   2. `_post` assumes `token` transfers exact `reward` without fees (safe for Binance-Peg USDC, unsafe if deployed with a fee-on-transfer token).
   3. Tokens sent directly to the contract outside `postJob*` have no sweep function and remain permanently locked.
+- **Regression Test (`v4` fix):** `test_audit_I01_constructorRevertsOnZeroAddress` in [`SqrJobsAudit.t.sol`](../../contracts/test/SqrJobsAudit.t.sol).
 - **`sqrjobs-v4` Fix:** Add `ZeroAddress()` checks in `constructor` and document/enforce exact-amount balance-delta checks if non-USDC tokens are ever supported.
 
 ---
