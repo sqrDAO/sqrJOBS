@@ -629,7 +629,7 @@ export function JobDetail() {
 const ROLE_TEXT = {
   poster: "poster",
   worker: "worker",
-  assignee: "hired agent",
+  assignee: "hired worker",
   agent: "Agent ID holder",
   visitor: "wallet without an Agent ID",
   disconnected: "not connected",

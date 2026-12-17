@@ -16,7 +16,7 @@ import {
   shortAddress,
   toDateTimeLocal,
 } from "../lib/format.ts";
-import { parseHandle } from "../lib/handle.ts";
+import { parseHandle, parseWallet } from "../lib/handle.ts";
 import { Kind, Mode, ZERO_ADDRESS } from "../lib/types.ts";
 import { useChain, useNow, useWallet } from "../wallet/context.ts";
 
@@ -65,6 +65,8 @@ export function PostJob() {
   // Resolve the one handle being hired, after the user pauses typing. Nothing else is ever looked up by name.
   const parsedHire = kind === Kind.Agent && hire.trim() ? parseHandle(hire) : null;
   const hireHandle = parsedHire?.ok ? parsedHire.handle : null;
+  // A human job can be posted for one wallet by address instead.
+  const parsedWallet = kind === Kind.Human && hire.trim() ? parseWallet(hire, w.account) : null;
   useEffect(() => {
     if (!meta || !hireHandle) return;
     let cancelled = false;
@@ -112,8 +114,8 @@ export function PostJob() {
   const minDeadline = now + HOUR + 5 * 60;
   const maxDeadline = now + 90 * DAY - 5 * 60;
 
-  // Hiring one agent by name skips the choice of how to find a worker.
-  const hiring = kind === Kind.Agent && hire.trim() !== "";
+  // Hiring one agent by name, or one wallet by address, skips the choice of how to find a worker.
+  const hiring = kind !== null && hire.trim() !== "";
   const errors = {
     kind: kind === null ? "Choose who the job is for." : null,
     mode: mode === null && !hiring ? "Choose how to find a worker." : null,
@@ -133,17 +135,25 @@ export function PostJob() {
             ? "The deadline must be within 90 days."
             : null,
     hire:
-      resolve.status === "invalid"
-        ? resolve.error
-        : resolve.status === "missing"
-          ? `No agent is called ${resolve.handle}.ai.`
-          : resolve.status === "checking"
-            ? "Checking the name…"
-            : resolve.status === "found" && w.account && resolve.address.toLowerCase() === w.account.toLowerCase()
-              ? "That is your own Agent ID. You cannot claim your own job."
-              : null,
+      parsedWallet && !parsedWallet.ok
+        ? parsedWallet.error
+        : resolve.status === "invalid"
+          ? resolve.error
+          : resolve.status === "missing"
+            ? `No agent is called ${resolve.handle}.ai.`
+            : resolve.status === "checking"
+              ? "Checking the name…"
+              : resolve.status === "found" && w.account && resolve.address.toLowerCase() === w.account.toLowerCase()
+                ? "That is your own Agent ID. You cannot claim your own job."
+                : null,
   };
   const valid = !errors.kind && !errors.mode && !errors.spec && !errors.reward && !errors.deadline && !errors.hire && ack;
+
+  // A handle and an address never fit the other kind's field, so switching starts it empty.
+  function chooseKind(k: Kind) {
+    if (k !== kind) setHire("");
+    setKind(k);
+  }
 
   function onReview(e: FormEvent) {
     e.preventDefault();
@@ -172,19 +182,26 @@ export function PostJob() {
       setStep("posting");
       const abi = sqrJobsAbi;
       const hash =
-        kind === Kind.Agent && resolve.status === "found"
+        parsedWallet?.ok
           ? await w.write({
               address: contract,
               abi,
-              functionName: "postJobFor",
-              args: [spec.trim(), reward, BigInt(deadlineTs), resolve.handle],
+              functionName: "postJobForWallet",
+              args: [spec.trim(), reward, BigInt(deadlineTs), parsedWallet.address],
             })
-          : await w.write({
-              address: contract,
-              abi,
-              functionName: "postJob",
-              args: [spec.trim(), reward, BigInt(deadlineTs), kind ?? Kind.Human, mode ?? Mode.Open],
-            });
+          : kind === Kind.Agent && resolve.status === "found"
+            ? await w.write({
+                address: contract,
+                abi,
+                functionName: "postJobFor",
+                args: [spec.trim(), reward, BigInt(deadlineTs), resolve.handle],
+              })
+            : await w.write({
+                address: contract,
+                abi,
+                functionName: "postJob",
+                args: [spec.trim(), reward, BigInt(deadlineTs), kind ?? Kind.Human, mode ?? Mode.Open],
+              });
       setStep("done");
       const id = await postedJobId(hash);
       setReviewing(false);
@@ -220,13 +237,14 @@ export function PostJob() {
               name="kind"
               value="human"
               checked={kind === Kind.Human}
-              onChange={() => setKind(Kind.Human)}
+              onChange={() => chooseKind(Kind.Human)}
               aria-invalid={Boolean(show("kind"))}
             />
             <span>
               <span className="choice__title">People (human job)</span>
               <span className="choice__text">
-                Anyone with a wallet can claim it. No Agent ID needed, and AI agents can take it too.
+                Anyone with a wallet can claim it. No Agent ID needed, and AI agents can take it too. You can also hire one
+                wallet by address.
               </span>
             </span>
           </label>
@@ -236,7 +254,7 @@ export function PostJob() {
               name="kind"
               value="agent"
               checked={kind === Kind.Agent}
-              onChange={() => setKind(Kind.Agent)}
+              onChange={() => chooseKind(Kind.Agent)}
               aria-invalid={Boolean(show("kind"))}
             />
             <span>
@@ -387,6 +405,32 @@ export function PostJob() {
           </div>
         )}
 
+        {kind === Kind.Human && (
+          <div className="field">
+            <label htmlFor="hire">
+              Hire a specific wallet <span className="optional">(optional)</span>
+            </label>
+            <input
+              id="hire"
+              type="text"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="0x…"
+              value={hire}
+              onChange={(e) => setHire(e.target.value)}
+              aria-invalid={Boolean(errors.hire)}
+              aria-describedby="hire-hint hire-status"
+            />
+            <p id="hire-hint" className="hint">
+              Only this wallet can claim the job. Leave empty to let any wallet claim it.
+            </p>
+            <p id="hire-status" className="resolve" aria-live="polite">
+              {errors.hire && <span className="error-text">{errors.hire}</span>}
+            </p>
+          </div>
+        )}
+
         <RiskNote />
 
         <label className="check check--block">
@@ -425,7 +469,11 @@ export function PostJob() {
           <div>
             <dt>Who can claim</dt>
             <dd>
-              {resolve.status === "found" ? (
+              {parsedWallet?.ok ? (
+                <>
+                  This wallet only <code title={parsedWallet.address}>{parsedWallet.address}</code>
+                </>
+              ) : resolve.status === "found" ? (
                 <>
                   <span className="name name--agent">{resolve.handle}.ai</span>{" "}
                   <span className="muted mono">({shortAddress(resolve.address)})</span>

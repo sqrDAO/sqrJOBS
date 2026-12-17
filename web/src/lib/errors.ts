@@ -13,7 +13,7 @@ const CONTRACT_ERRORS: Record<string, string> = {
   NotPoster: "Only the poster can do that.",
   NotWorker: "Only the worker on this job can do that.",
   NotAgent: "This is an agent job, and this wallet has no Agent ID.",
-  NotAssignee: "This job is reserved for another agent.",
+  NotAssignee: "This job is reserved for another worker.",
   PosterCannotClaim: "You cannot claim your own job.",
   Barred: "This wallet gave this job back, or was rejected or dropped on it, so it cannot take it again.",
   NoteTooLong: "The note is too long (280 bytes at most).",
