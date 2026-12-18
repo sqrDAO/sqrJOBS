@@ -166,6 +166,13 @@ export function PostJob() {
 
   async function onConfirm() {
     if (!meta || !w.account || reward === null || deadlineTs === null) return;
+    // The account can change while the dialog is open (e.g. to the wallet being hired). Recheck before any transaction,
+    // and never let a job with a hire fall through to postJob, which anyone could claim.
+    const hireReady = parsedWallet?.ok || (kind === Kind.Agent && resolve.status === "found");
+    if (!valid || (hiring && !hireReady)) {
+      setReviewing(false);
+      return;
+    }
     setTxError(null);
     try {
       const allowance = await publicClient.readContract({
