@@ -12,7 +12,7 @@ import {
   shortAddress,
   toDateTimeLocal,
 } from "./format.ts";
-import { parseHandle } from "./handle.ts";
+import { parseHandle, parseWallet } from "./handle.ts";
 import { buildLeaderboard } from "./leaderboard.ts";
 import {
   type AgentStats,
@@ -105,6 +105,24 @@ describe("names and times", () => {
     const t = 1_800_000_000 - (1_800_000_000 % 60);
     expect(fromDateTimeLocal(toDateTimeLocal(t))).toBe(t);
     expect(fromDateTimeLocal("")).toBeNull();
+  });
+});
+
+describe("parseWallet", () => {
+  // A checksummed address (EIP-55), and the same address with one letter's case flipped.
+  const GOOD = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
+  const BAD = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD";
+  it("accepts checksummed and all-lowercase addresses", () => {
+    expect(parseWallet(` ${GOOD} `, POSTER)).toEqual({ ok: true, address: GOOD });
+    expect(parseWallet(GOOD.toLowerCase(), POSTER)).toEqual({ ok: true, address: GOOD });
+  });
+  it("rejects a bad checksum, the zero address, the poster and non-addresses", () => {
+    expect(parseWallet(BAD, POSTER).ok).toBe(false);
+    expect(parseWallet(ZERO_ADDRESS, POSTER).ok).toBe(false);
+    expect(parseWallet(POSTER, POSTER).ok).toBe(false);
+    expect(parseWallet(GOOD.toLowerCase(), GOOD).ok).toBe(false);
+    expect(parseWallet("alice.ai", null).ok).toBe(false);
+    expect(parseWallet("0x1234", null).ok).toBe(false);
   });
 });
 
