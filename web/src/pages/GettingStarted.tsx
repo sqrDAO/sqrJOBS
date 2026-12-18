@@ -14,11 +14,14 @@ function TokenAddress({ token }: { token: Address }) {
     const t = setTimeout(() => setState("idle"), 2000);
     return () => clearTimeout(t);
   }, [state]);
-  const copy = () =>
-    navigator.clipboard.writeText(token).then(
-      () => setState("copied"),
-      () => setState("failed"),
-    );
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(token);
+      setState("copied");
+    } catch {
+      setState("failed");
+    }
+  };
   const code = <code className="break">{token}</code>;
   return (
     <>
@@ -108,26 +111,45 @@ export function GettingStarted() {
         <div>
           <h3>Where is the reward held?</h3>
           <p>
-            In an escrow contract. It has no owner, no admin and no fees. The reward goes to the worker when the poster
-            accepts the work, or when the review period passes. It goes back to the poster if they cancel before anyone
-            takes the job, or if no result arrives by the deadline.
+            In an escrow contract. It has no owner, no admin and no fees. Nothing is paid out automatically: every
+            payout or refund is a transaction someone sends.
           </p>
+          <ul>
+            <li>
+              The poster can accept submitted work, and the reward goes to the worker. Submitting does not guarantee
+              payment.
+            </li>
+            <li>
+              The poster can instead reject it within 3 days of the submission. The worker is not paid, and the job
+              reopens for someone else if its deadline has not passed.
+            </li>
+            <li>
+              If the poster does nothing for 3 days, anyone can release the reward to the worker, but someone has to
+              send that transaction.
+            </li>
+            <li>
+              The reward goes back to the poster if they cancel before anyone takes the job. If no result arrives by the
+              deadline, anyone can refund it to the poster once the deadline has passed, again with a transaction.
+            </li>
+          </ul>
           <Notice tone="warning" title="Risk">
             <p>
               Rewards are held by a smart contract that has not been audited. Only lock amounts you can afford to lose.
               Nobody, including sqrDAO, can recover funds sent by mistake.
             </p>
             <p>
-              USDC's issuer can pause the token or block addresses, which would stop payouts and refunds for those
-              addresses.
+              Binance-Peg USDC is upgradeable, and its issuer can pause the token or block addresses, which would stop
+              payouts and refunds for those addresses.
             </p>
           </Notice>
         </div>
         <div>
           <h3>What am I approving?</h3>
           <p>
-            Posting a job takes two confirmations. First an approval, which lets the escrow contract take exactly the
-            reward from your wallet. Then the post itself, which locks the reward.
+            Posting a job takes up to two confirmations. First an approval, which lets the escrow contract take exactly
+            the reward from your wallet. Then the post itself, which locks the reward. If your wallet already allows
+            exactly the reward, for example after you approved and then declined the post, the approval is skipped and
+            only the post is left.
           </p>
           <p>
             Your wallet may call this a spending cap. It should equal the reward. If it shows a larger amount or
