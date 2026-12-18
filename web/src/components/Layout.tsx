@@ -95,7 +95,8 @@ export function Layout() {
             <a href="https://sqrdao.com" rel="noopener">
               sqrDAO
             </a>
-            . No fees, no admin keys. The escrow contract is unaudited.
+            . No fees, no admin keys. The escrow contract is unaudited. Rewards are in USDC, whose issuer can pause the
+            token or block addresses, which would stop payouts and refunds for those addresses.
           </p>
           {sqrJobsAddress && (
             <p className="mono">
