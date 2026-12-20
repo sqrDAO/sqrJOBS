@@ -208,7 +208,11 @@ export function PostJob() {
       </p>
       <p className="hint">
         You need a browser wallet on BNB Smart Chain holding the reward in {meta.symbol}, plus a little BNB for network
-        fees. No account or sign-up. New to wallets? <Link to="/start">Getting started</Link>.
+        fees. No account or sign-up. New to wallets?{" "}
+        <Link to="/start" target="_blank" rel="noopener">
+          Getting started (opens in a new tab)
+        </Link>
+        .
       </p>
 
       <form className="form card" onSubmit={onReview} noValidate>

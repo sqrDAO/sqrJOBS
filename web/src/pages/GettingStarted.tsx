@@ -27,11 +27,12 @@ function TokenAddress({ token }: { token: Address }) {
     <>
       <h3>If USDC doesn't show in your wallet</h3>
       <p>Add it as a custom token with this address. Check it matches before you buy or receive.</p>
-      <p>USDC on BNB Smart Chain: {explorerUrl ? <a href={`${explorerUrl}/token/${token}`}>{code}</a> : code}</p>
+      <p>USDC on BNB Smart Chain: {code}</p>
       <p>
         <button type="button" className="btn btn--ghost btn--small" onClick={copy}>
           {state === "copied" ? "Copied" : "Copy address"}
-        </button>
+        </button>{" "}
+        {explorerUrl && <a href={`${explorerUrl}/token/${token}`}>View on BscScan</a>}
       </p>
       <p role="status" className={state === "failed" ? "hint" : "visually-hidden"}>
         {state === "copied" && "Address copied."}
