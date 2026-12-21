@@ -18,6 +18,10 @@ export function RiskNote() {
         Rewards are held by a smart contract that has not been audited. Only lock amounts you can afford to lose.
         Nobody, including sqrDAO, can recover funds sent by mistake.
       </p>
+      <p>
+        Rewards are paid in Binance-Peg USDC. Its issuer can pause the token or block addresses, which can stop
+        payouts and refunds for the affected users.
+      </p>
     </Notice>
   );
 }
