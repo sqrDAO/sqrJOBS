@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import type { Address } from "viem";
 import { Dialog } from "../components/Dialog.tsx";
 import { Notice, RiskNote } from "../components/Notice.tsx";
@@ -232,7 +232,11 @@ export function PostJob() {
       </p>
       <p className="hint">
         You need a browser wallet on BNB Smart Chain holding the reward in {meta.symbol}, plus a little BNB for network
-        fees. No account or sign-up.
+        fees. No account or sign-up. New to wallets?{" "}
+        <Link to="/start" target="_blank" rel="noopener">
+          Getting started (opens in a new tab)
+        </Link>
+        .
       </p>
 
       <form className="form card" onSubmit={onReview} noValidate>

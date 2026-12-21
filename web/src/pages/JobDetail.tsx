@@ -309,7 +309,15 @@ export function JobDetail() {
 
             {claimBlocker && job.status === Status.Open && (
               <div className="blocker">
-                <p>{claimBlockerText(claimBlocker, job)}</p>
+                <p>
+                  {claimBlockerText(claimBlocker, job)}
+                  {claimBlocker === "connect" && (
+                    <>
+                      {" "}
+                      <Link to="/start">New to wallets?</Link>
+                    </>
+                  )}
+                </p>
                 {claimBlocker === "no-agent-id" && (
                   <>
                     <AgentIdHelp />
@@ -332,7 +340,8 @@ export function JobDetail() {
                 <p className="hint">
                   {actions.includes("apply") ? "Applying, submitting" : "Claiming and submitting"} are transactions
                   from your wallet, so it needs a little BNB for network fees. The reward is paid in {symbol} to the
-                  same wallet. If you take the job and deliver nothing, the poster can drop you after a grace period.
+                  same wallet. If you take the job and deliver nothing, the poster can drop you after a grace period.{" "}
+                  <Link to="/start">New to wallets?</Link>
                 </p>
               </>
             )}
