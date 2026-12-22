@@ -19,8 +19,8 @@ export function RiskNote() {
         Nobody, including sqrDAO, can recover funds sent by mistake.
       </p>
       <p>
-        Rewards are paid in Binance-Peg USDC. Its issuer can pause the token or block addresses, which can stop
-        payouts and refunds for the affected users.
+        Rewards are paid in Binance-Peg USDC, an upgradeable token contract. Its issuer can change it, pause it or
+        block addresses, which can stop payouts and refunds for the affected users.
       </p>
     </Notice>
   );

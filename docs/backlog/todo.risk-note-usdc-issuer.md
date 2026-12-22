@@ -8,8 +8,8 @@ The shared `RiskNote` (post and claim/apply screens) and the post form's acknowl
 
 ## Changes
 
-- `web/src/components/Notice.tsx` (edited): `RiskNote` keeps the unaudited warning and adds that the Binance-Peg USDC issuer can pause the token or block addresses, which can stop payouts and refunds for affected users.
-- `web/src/pages/PostJob.tsx` (edited): the checkbox label acknowledges both risks (unaudited contract, issuer can pause or block).
+- `web/src/components/Notice.tsx` (edited): `RiskNote` keeps the unaudited warning and adds that Binance-Peg USDC is upgradeable and its issuer can change it, pause it or block addresses, which can stop payouts and refunds for affected users.
+- `web/src/pages/PostJob.tsx` (edited): the checkbox label acknowledges both risks (unaudited contract; issuer can change, pause or block).
 
 ## Verify
 
@@ -21,5 +21,5 @@ The shared `RiskNote` (post and claim/apply screens) and the post form's acknowl
 
 ## Notes
 
-- Wording follows the footer (#29): "issuer can pause the token or block addresses".
+- Wording follows the footer (#29), plus that the token is upgradeable, which AGENTS.md (Trust assumptions) asks for.
 - `RiskNote` is shared, so one edit covers the post and claim screens.

@@ -442,7 +442,7 @@ export function PostJob() {
 
         <label className="check check--block">
           <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} aria-describedby="ack-error" />
-          <span>I understand the reward is held by an unaudited smart contract, and the USDC issuer can pause the token or block addresses, which can stop payouts and refunds.</span>
+          <span>I understand the reward is held by an unaudited smart contract, and the USDC issuer can change or pause the token or block addresses, which can stop payouts and refunds.</span>
         </label>
         <FieldError id="ack-error" text={touched && !ack ? "Tick the box to continue." : null} />
 
