@@ -8,7 +8,7 @@ export function WalletButton() {
 
   if (!w.hasProvider) {
     return (
-      <Link className="btn btn--secondary btn--small" to="/for-agents#wallet">
+      <Link className="btn btn--secondary btn--small" to="/start">
         No wallet found
       </Link>
     );
