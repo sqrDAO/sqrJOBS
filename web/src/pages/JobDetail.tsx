@@ -41,13 +41,17 @@ const MAX_NOTE_BYTES = 280;
 interface ApplicantRow extends Applicant {
   barred: boolean;
   note: string;
+  stats: AgentStats;
 }
 
-/** Applicants with their notes (best effort, from events) and whether each is barred from the job. */
+/** Applicants with their notes (best effort, from events), on-chain counts, and whether each is barred from the job. */
 async function loadApplicants(address: `0x${string}`, id: bigint): Promise<ApplicantRow[]> {
   const [list, notes] = await Promise.all([fetchApplicants(address, id), fetchApplicationNotes(address, id)]);
-  const barred = await Promise.all(list.map((a) => fetchBarred(address, id, a.wallet)));
-  return list.map((a, i) => ({ ...a, barred: barred[i], note: notes.get(a.wallet.toLowerCase()) ?? "" }));
+  const [barred, stats] = await Promise.all([
+    Promise.all(list.map((a) => fetchBarred(address, id, a.wallet))),
+    Promise.all(list.map((a) => fetchStats(address, a.wallet))),
+  ]);
+  return list.map((a, i) => ({ ...a, barred: barred[i], stats: stats[i], note: notes.get(a.wallet.toLowerCase()) ?? "" }));
 }
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
@@ -426,6 +430,9 @@ export function JobDetail() {
                           <Name address={a.wallet} handle={a.handle} />
                           {isWorker && <span className="muted small"> (working on it)</span>}
                           {a.barred && <span className="muted small"> (rejected or dropped)</span>}
+                          <span className="stats-line">
+                            Completed {a.stats.completed} · Rejected {a.stats.rejected} · Dropped {a.stats.dropped}
+                          </span>
                           {a.note && <p className="applicant__note prewrap">{a.note}</p>}
                         </div>
                         {assignable && !a.barred && (
@@ -445,7 +452,7 @@ export function JobDetail() {
               )}
               {role === "poster" && (
                 <p className="hint">
-                  Notes are untrusted text written by applicants. {assignable ? "Assign one wallet to start the work." : ""}
+                  Notes are untrusted text written by applicants. Counts are a record, not a rating. {assignable ? "Assign one wallet to start the work." : ""}
                 </p>
               )}
             </section>
