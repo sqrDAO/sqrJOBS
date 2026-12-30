@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { fetchAllJobs } from "../lib/api.ts";
-import { chain, sqrJobsAddress } from "../lib/config.ts";
+import { CHAINS, type ChainConfig } from "../lib/config.ts";
+import { jobPath } from "../lib/jobs.ts";
 import type { Job } from "../lib/types.ts";
 import {
   diffJobs,
@@ -11,13 +12,19 @@ import {
   type Snapshot,
   snapshotKey,
   snapshotOf,
+  sortAttention,
   writeSnapshot,
 } from "../lib/updates.ts";
-import { useChain, useNow, useWallet } from "../wallet/context.ts";
+import { useChains, useClock, useWallet } from "../wallet/context.ts";
 import { type NotifyPermission, UpdatesContext, type UpdatesState } from "./context.ts";
 
 /** How often the wallet's jobs are re-read while a tab is open. */
 const POLL_MS = 60_000;
+/** One chain's jobs for one wallet. The key names the chain, the contract and the wallet. */
+interface Watch {
+  chain: ChainConfig;
+  key: string;
+}
 const NOTIFY_KEY = "sqrjobs:notify";
 
 function permission(): NotifyPermission {
@@ -37,17 +44,26 @@ function notifyStored(): boolean {
  * browser. Re-reads every job every minute while the tab is visible (or hidden, with notifications on).
  */
 export function UpdatesProvider({ children }: { children: ReactNode }) {
-  const chainState = useChain();
+  const states = useChains();
   const w = useWallet();
   const navigate = useNavigate();
-  const now = useNow(60_000);
+  const nowOn = useClock(60_000);
   const me = w.account;
-  const ready = chainState.status === "ready";
-  const key = me && sqrJobsAddress && ready ? snapshotKey(chain.id, sqrJobsAddress, me) : null;
+  const watched = useMemo<Watch[]>(
+    () =>
+      me
+        ? CHAINS.filter((c) => states[c.key].status === "ready").map((c) => ({
+            chain: c,
+            key: snapshotKey(c.chain.id, c.address, me),
+          }))
+        : [],
+    [me, states],
+  );
 
-  const [data, setData] = useState<{ key: string; jobs: Job[] } | null>(null);
-  const [seenState, setSeenState] = useState<{ key: string; snap: Snapshot } | null>(null);
-  const [errorState, setErrorState] = useState<{ key: string; error: string } | null>(null);
+  // All by watch key, so one wallet's or chain's data never shows for another.
+  const [data, setData] = useState<Record<string, Job[]>>({});
+  const [seenState, setSeenState] = useState<Record<string, Snapshot>>({});
+  const [errors, setErrors] = useState<Record<string, string | null>>({});
   const [notifyOn, setNotifyOn] = useState(() => notifyStored() && permission() === "granted");
   const [perm, setPerm] = useState<NotifyPermission>(permission);
   const notifyRef = useRef(notifyOn);
@@ -55,105 +71,118 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
     notifyRef.current = notifyOn;
   }, [notifyOn]);
 
-  const jobs = data?.key === key ? data.jobs : null;
-  const seen = seenState?.key === key ? seenState.snap : null;
-  const error = errorState?.key === key ? errorState.error : null;
-
   useEffect(() => {
-    if (!key || !me || !sqrJobsAddress) return;
-    const address = sqrJobsAddress;
+    if (!me || watched.length === 0) return;
     let cancelled = false;
-    const load = async () => {
+    const loadOne = async ({ chain, key }: Watch) => {
       try {
-        const all = await fetchAllJobs(address);
+        const all = await fetchAllJobs(chain);
         if (cancelled) return;
-        setData({ key, jobs: all });
-        setErrorState(null);
+        setData((prev) => ({ ...prev, [key]: all }));
+        setErrors((prev) => ({ ...prev, [key]: null }));
         // First look with this wallet: today's state is the baseline, so nothing old shows as new.
         setSeenState((prev) => {
-          if (prev?.key === key) return prev;
+          if (prev[key]) return prev;
           const stored = readSnapshot(key);
           const snap = stored ?? snapshotOf(all, me);
           if (!stored) writeSnapshot(key, snap);
-          return { key, snap };
+          return { ...prev, [key]: snap };
         });
       } catch (err) {
-        if (!cancelled) setErrorState({ key, error: err instanceof Error ? err.message : String(err) });
+        const error = err instanceof Error ? err.message : String(err);
+        if (!cancelled) setErrors((prev) => ({ ...prev, [key]: error }));
       }
     };
-    void load();
+    const load = () => watched.forEach((x) => void loadOne(x));
+    load();
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible" || notifyRef.current) void load();
+      if (document.visibilityState === "visible" || notifyRef.current) load();
     }, POLL_MS);
-    const onVisible = () => document.visibilityState === "visible" && void load();
+    const onVisible = () => document.visibilityState === "visible" && load();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [key, me]);
+  }, [watched, me]);
 
-  const money = chainState.status === "ready" ? chainState.meta : null;
-  const updates = useMemo(
-    () => (jobs && seen && me && money ? diffJobs(seen, jobs, me, money) : []),
-    [jobs, seen, me, money],
+  const updatesByKey = useMemo(
+    () =>
+      watched.flatMap(({ chain, key }) => {
+        const state = states[chain.key];
+        const jobs = data[key];
+        const seen = seenState[key];
+        if (!me || !jobs || !seen || state.status !== "ready") return [];
+        return [{ key, updates: diffJobs(seen, jobs, me, state.meta) }];
+      }),
+    [watched, states, data, seenState, me],
   );
-  const attention = useMemo(() => (jobs && me ? needsAttention(jobs, me, now) : []), [jobs, me, now]);
+  const updates = useMemo(() => updatesByKey.flatMap((x) => x.updates), [updatesByKey]);
+  const attention = me
+    ? sortAttention(watched.flatMap(({ chain, key }) => needsAttention(data[key] ?? [], me, nowOn(chain.key))))
+    : [];
 
   // System notifications for changes that arrive while the tab is in the background. The updates
   // present when the wallet's first read lands are never notified, only later ones.
-  const notified = useRef<{ key: string; keys: Set<string> } | null>(null);
+  const notified = useRef(new Map<string, Set<string>>());
   useEffect(() => {
-    if (!key || !seen || !jobs) return;
-    if (notified.current?.key !== key) {
-      notified.current = { key, keys: new Set(updates.map((u) => u.key)) };
-      return;
+    // Forget chains and wallets no longer watched, so coming back to one starts from a fresh first read.
+    for (const key of notified.current.keys()) {
+      if (!watched.some((x) => x.key === key)) notified.current.delete(key);
     }
-    const known = notified.current.keys;
-    for (const u of updates) {
-      if (known.has(u.key)) continue;
-      known.add(u.key);
-      if (!notifyOn || permission() !== "granted" || document.visibilityState === "visible") continue;
-      try {
-        const n = new Notification("sqrJOBS", { body: u.text, tag: u.key, icon: "/favicon/android-chrome-192x192.png" });
-        n.onclick = () => {
-          window.focus();
-          navigate(`/jobs/${u.jobId}`);
-          n.close();
-        };
-      } catch {
-        // Some browsers (Android Chrome) only allow notifications from a service worker.
+    for (const { key, updates: list } of updatesByKey) {
+      const known = notified.current.get(key);
+      if (!known) {
+        notified.current.set(key, new Set(list.map((u) => u.key)));
+        continue;
+      }
+      for (const u of list) {
+        if (known.has(u.key)) continue;
+        known.add(u.key);
+        if (!notifyOn || permission() !== "granted" || document.visibilityState === "visible") continue;
+        try {
+          const n = new Notification("sqrJOBS", { body: u.text, tag: u.key, icon: "/favicon/android-chrome-192x192.png" });
+          n.onclick = () => {
+            window.focus();
+            navigate(jobPath(u.chain, u.jobId));
+            n.close();
+          };
+        } catch {
+          // Some browsers (Android Chrome) only allow notifications from a service worker.
+        }
       }
     }
-  }, [key, seen, jobs, updates, notifyOn, navigate]);
+  }, [watched, updatesByKey, notifyOn, navigate]);
 
   const markAllRead = useCallback(() => {
-    if (!key || !me || !jobs) return;
-    const snap = snapshotOf(jobs, me);
-    writeSnapshot(key, snap);
-    setSeenState({ key, snap });
-  }, [key, me, jobs]);
+    if (!me) return;
+    for (const { key } of watched) {
+      const jobs = data[key];
+      if (!jobs) continue;
+      const snap = snapshotOf(jobs, me);
+      writeSnapshot(key, snap);
+      setSeenState((prev) => ({ ...prev, [key]: snap }));
+    }
+  }, [watched, me, data]);
 
   const markJobSeen = useCallback(
     (job: Job) => {
+      const key = watched.find((x) => x.chain.key === job.chain)?.key;
       if (!key || !me) return;
       // Keep the job list in step, so an older copy of this job doesn't show up as a change.
-      setData((prev) =>
-        prev?.key === key ? { key, jobs: prev.jobs.map((j) => (j.id === job.id ? job : j)) } : prev,
-      );
+      setData((prev) => (prev[key] ? { ...prev, [key]: prev[key].map((j) => (j.id === job.id ? job : j)) } : prev));
       setSeenState((prev) => {
         // Before the first read lands (a job page opened directly), update the stored snapshot,
         // which that read then picks up.
-        const loaded = prev?.key === key;
-        const base = loaded ? prev.snap : readSnapshot(key);
+        const base = prev[key] ?? readSnapshot(key);
         if (!base) return prev;
         const snap = markSeen(base, job, me);
         writeSnapshot(key, snap);
-        return loaded ? { key, snap } : prev;
+        return prev[key] ? { ...prev, [key]: snap } : prev;
       });
     },
-    [key, me],
+    [watched, me],
   );
 
   const setNotify = useCallback(async (on: boolean) => {
@@ -172,10 +201,14 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const failed = watched.filter((x) => errors[x.key]);
   const value: UpdatesState = {
-    active: key !== null,
-    loading: key !== null && (jobs === null || seen === null) && error === null,
-    error,
+    active: watched.length > 0,
+    loading: watched.some((x) => (!data[x.key] || !seenState[x.key]) && !errors[x.key]),
+    error:
+      failed.length > 0
+        ? failed.map((x) => (CHAINS.length > 1 ? `${x.chain.name}: ${errors[x.key]}` : errors[x.key])).join(" ")
+        : null,
     updates,
     attention,
     count: updates.length + attention.filter((a) => a.urgent).length,

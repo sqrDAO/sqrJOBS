@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
 import { availableActions, claimBlockerText, dropState, REVIEW_PERIOD, roleOf, type Viewer } from "./actions.ts";
-import { filterJobs, nextPage } from "./board.ts";
+import { filterJobs, mergeChains, nextPage } from "./board.ts";
 import {
   displayName,
   formatAmount,
@@ -13,7 +13,8 @@ import {
   toDateTimeLocal,
 } from "./format.ts";
 import { parseHandle, parseWallet } from "./handle.ts";
-import { buildLeaderboard } from "./leaderboard.ts";
+import { jobLabel, jobPath } from "./jobs.ts";
+import { type AgentRow, buildLeaderboard, mergeLeaderboards } from "./leaderboard.ts";
 import {
   type AgentStats,
   type Job,
@@ -33,6 +34,7 @@ const E18 = 10n ** 18n;
 
 function job(over: Partial<Job> = {}): Job {
   return {
+    chain: "bsc",
     id: 0n,
     kind: Kind.Agent,
     mode: Mode.Open,
@@ -283,9 +285,9 @@ describe("toJob", () => {
       workerHandle: "",
       dropAvailableAt: 9n,
     });
-    expect(toJob(raw(1)).kind).toBe(Kind.Human);
-    expect(toJob(raw(0)).kind).toBe(Kind.Agent);
-    const j = toJob(raw(0));
+    expect(toJob(raw(1), "bsc").kind).toBe(Kind.Human);
+    expect(toJob(raw(0), "bsc").kind).toBe(Kind.Agent);
+    const j = toJob(raw(0), "bsc");
     expect([j.mode, j.claimedAt, j.applicantCount, j.dropAvailableAt]).toEqual([Mode.Pick, 5, 3, 9]);
   });
 });
@@ -358,5 +360,46 @@ describe("pick mode and dropping workers", () => {
 
     const assignedReopened = job({ assignee: WORKER, hadSubmission: true });
     expect(availableActions(assignedReopened, viewer(POSTER), NOW).actions).toEqual(["pick"]);
+  });
+});
+
+describe("several chains", () => {
+  const at = (chain: "bsc" | "base", id: bigint, createdAt: number) => job({ chain, id, createdAt });
+  const ids = (jobs: Job[]) => jobs.map((j) => `${j.chain}${j.id}`);
+
+  it("keeps old BNB Chain links and gives Base its own", () => {
+    expect(jobPath("bsc", 3n)).toBe("/jobs/3");
+    expect(jobPath("base", 3n)).toBe("/base/jobs/3");
+    expect(jobLabel(job({ id: 3n }))).toBe("Job #3");
+    expect(jobLabel(job({ id: 3n, chain: "base" }))).toBe("Job #3 on Base");
+  });
+
+  it("lists jobs from both chains newest first", () => {
+    const bsc = { jobs: [at("bsc", 1n, 300), at("bsc", 0n, 100)], total: 2 };
+    const base = { jobs: [at("base", 0n, 200)], total: 1 };
+    expect(ids(mergeChains([bsc, base]))).toEqual(["bsc1", "base0", "bsc0"]);
+  });
+
+  it("holds back jobs older than a chain that has more to load, so loading only adds at the end", () => {
+    const base = { jobs: [at("base", 1n, 250), at("base", 0n, 50)], total: 2 };
+    const before = mergeChains([{ jobs: [at("bsc", 2n, 300)], total: 3 }, base]);
+    const after = mergeChains([{ jobs: [at("bsc", 2n, 300), at("bsc", 1n, 200), at("bsc", 0n, 100)], total: 3 }, base]);
+    expect(ids(before)).toEqual(["bsc2"]);
+    expect(ids(after)).toEqual(["bsc2", "base1", "bsc1", "bsc0", "base0"]);
+  });
+
+  it("adds up a wallet's counts, with 18- and 6-decimal USDC", () => {
+    const row = (address: string, over: Partial<AgentRow>): AgentRow => ({
+      address: address as Address, handle: "", completed: 0, rejected: 0, dropped: 0, earned: 0n,
+      posted: 0, paidOut: 0, rejectionsGiven: 0, dropsGiven: 0, ...over,
+    });
+    const rows = mergeLeaderboards([
+      { decimals: 18, rows: [row("0xAa", { completed: 1, earned: 5n * 10n ** 18n, handle: "ann" }), row("0xbb", { completed: 1, earned: 6n * 10n ** 18n })] },
+      { decimals: 6, rows: [row("0xaa", { completed: 1, earned: 2_500_000n })] },
+    ]);
+    expect(rows.map((r) => [r.address, r.handle, r.completed, r.earned])).toEqual([
+      ["0xAa", "ann", 2, 75n * 10n ** 17n],
+      ["0xbb", "", 1, 6n * 10n ** 18n],
+    ]);
   });
 });

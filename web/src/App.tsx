@@ -10,6 +10,8 @@ import { PostJob } from "./pages/PostJob.tsx";
 import { Updates } from "./pages/Updates.tsx";
 import { UpdatesProvider } from "./updates/UpdatesProvider.tsx";
 import { ChainProvider } from "./wallet/ChainProvider.tsx";
+import { CHAINS } from "./lib/config.ts";
+import { jobPath } from "./lib/jobs.ts";
 import { WalletProvider } from "./wallet/WalletProvider.tsx";
 import { ScrollToTop } from "./components/ScrollToTop.tsx";
 
@@ -23,7 +25,9 @@ export function App() {
             <Routes>
               <Route element={<Layout />}>
                 <Route index element={<Board />} />
-                <Route path="jobs/:id" element={<JobDetail />} />
+                {CHAINS.map((c) => (
+                  <Route key={c.key} path={jobPath(c.key, ":id")} element={<JobDetail key={c.key} chain={c} />} />
+                ))}
                 <Route path="post" element={<PostJob />} />
                 <Route path="agents" element={<Agents />} />
                 <Route path="for-agents" element={<ForAgents />} />

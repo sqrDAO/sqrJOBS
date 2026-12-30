@@ -48,6 +48,25 @@ export function filterJobs(jobs: Job[], filter: StatusFilter, mine: Address | nu
   return jobs.filter((j) => matchesStatus(j, filter) && matchesKind(j, kind) && (mine === null || involves(j, mine)));
 }
 
+/** The jobs loaded so far from one chain, newest first, and how many it has. */
+export interface ChainList {
+  jobs: Job[];
+  total: number;
+}
+
+/**
+ * One newest-first list from several chains. Each chain is loaded a page at a time, so jobs older than
+ * the oldest one loaded from a chain that has more are held back: otherwise loading older jobs would
+ * insert them in the middle of the list.
+ */
+export function mergeChains(lists: ChainList[]): Job[] {
+  const cutoff = Math.max(0, ...lists.filter((l) => l.jobs.length < l.total).map((l) => l.jobs.at(-1)?.createdAt ?? 0));
+  return lists
+    .flatMap((l) => l.jobs)
+    .filter((j) => j.createdAt >= cutoff)
+    .sort((a, b) => b.createdAt - a.createdAt || (a.chain === b.chain ? Number(b.id - a.id) : a.chain < b.chain ? -1 : 1));
+}
+
 /**
  * The next `getJobs(from, count)` window when loading newest first. `loaded` jobs (the newest ones)
  * are already in memory. Returns null when everything is loaded.

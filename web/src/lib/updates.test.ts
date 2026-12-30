@@ -13,6 +13,7 @@ const MONEY = { decimals: 18, symbol: "USDC" };
 
 function job(over: Partial<Job> = {}): Job {
   return {
+    chain: "bsc",
     id: 1n,
     kind: Kind.Human,
     mode: Mode.Open,
@@ -120,6 +121,14 @@ describe("diffJobs: worker", () => {
 
   it("ignores other people's jobs", () => {
     expect(texts({}, [claimed({ worker: OTHER })], WORKER)).toEqual([]);
+  });
+
+  it("names Base and keeps its keys apart from the same job number on BNB Chain", () => {
+    const [bsc] = diffJobs({}, [claimed()], WORKER, MONEY);
+    const [base] = diffJobs({}, [claimed({ chain: "base" })], WORKER, MONEY);
+    expect(base.text).toBe("Job #1 on Base: you are working on this job.");
+    expect(base.chain).toBe("base");
+    expect(base.key).not.toBe(bsc.key);
   });
 
   it("gives each change its own key", () => {

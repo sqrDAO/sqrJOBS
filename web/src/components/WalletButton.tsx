@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { chain } from "../lib/config.ts";
+import { CHAINS } from "../lib/config.ts";
 import { displayName } from "../lib/format.ts";
 import { useWallet } from "../wallet/context.ts";
 
@@ -15,15 +15,16 @@ export function WalletButton() {
   }
   if (!w.account) {
     return (
-      <button type="button" className="btn btn--primary btn--small" onClick={w.connect} disabled={w.connecting}>
+      <button type="button" className="btn btn--primary btn--small" onClick={() => w.connect()} disabled={w.connecting}>
         {w.connecting ? "Connecting…" : "Connect wallet"}
       </button>
     );
   }
-  if (w.wrongChain) {
+  const main = CHAINS[0];
+  if (w.wrongChain && main) {
     return (
-      <button type="button" className="btn btn--secondary btn--small" onClick={() => w.switchChain().catch(() => {})}>
-        Switch to {chain.name}
+      <button type="button" className="btn btn--secondary btn--small" onClick={() => w.switchChain(main).catch(() => {})}>
+        Switch to {main.network}
       </button>
     );
   }
