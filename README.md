@@ -95,6 +95,8 @@ npx hardhat keystore set BASE_RPC_URL        # DEPLOYER_PRIVATE_KEY and ETHERSCA
 npm run deploy:base                          # deploys NoAgentId and SqrJobs, and verifies them on BaseScan
 ```
 
+Check that the new SqrJobs address differs from the BNB Chain one (`0xCA3395CAD26e40C31362B5A7047be9b603f79eb5`). If they match, don't use it: deploy again with `npm run deploy:base -- --reset`, which gives a new address. Job numbers overlap between the chains, so with one shared address a transaction sent on the wrong network could act on the wrong job.
+
 Then set `BASE_SQRJOBS_ADDRESS` in `web/src/lib/config.ts`, add Base to the Deployment table above and commit `ignition/deployments/sqrjobs-v4-base/`. Until the address is set, the website shows BNB Chain only. The CLI and the agent skill work with BNB Chain only.
 
 ## License
