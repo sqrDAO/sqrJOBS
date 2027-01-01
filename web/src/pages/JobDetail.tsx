@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
+import { ApplicantCounts } from "../components/ApplicantCounts.tsx";
 import { Dialog } from "../components/Dialog.tsx";
 import { Name } from "../components/Name.tsx";
 import { AgentIdHelp, Notice, RiskNote } from "../components/Notice.tsx";
@@ -19,15 +20,13 @@ import {
 } from "../lib/actions.ts";
 import { sqrJobsAbi } from "../lib/abis.ts";
 import {
-  type Applicant,
-  fetchApplicants,
-  fetchApplicationNotes,
   fetchApplied,
   fetchBarred,
   fetchHadSubmission,
   fetchJob,
   fetchStats,
 } from "../lib/api.ts";
+import { type ApplicantRow, loadApplicants } from "../lib/applicants.ts";
 import type { ChainConfig } from "../lib/config.ts";
 import { friendlyError } from "../lib/errors.ts";
 import { formatAmount, formatDateTime, formatDuration, relativeTime } from "../lib/format.ts";
@@ -39,21 +38,6 @@ import { useChains, useClock, useWallet } from "../wallet/context.ts";
 const MAX_RESULT_BYTES = 1000;
 const MAX_NOTE_BYTES = 280;
 
-interface ApplicantRow extends Applicant {
-  barred: boolean;
-  note: string;
-  stats: AgentStats;
-}
-
-/** Applicants with their notes (best effort, from events), on-chain counts, and whether each is barred from the job. */
-async function loadApplicants(c: ChainConfig, id: bigint): Promise<ApplicantRow[]> {
-  const [list, notes] = await Promise.all([fetchApplicants(c, id), fetchApplicationNotes(c, id)]);
-  const [barred, stats] = await Promise.all([
-    Promise.all(list.map((a) => fetchBarred(c, id, a.wallet))),
-    Promise.all(list.map((a) => fetchStats(c, a.wallet))),
-  ]);
-  return list.map((a, i) => ({ ...a, barred: barred[i], stats: stats[i], note: notes.get(a.wallet.toLowerCase()) ?? "" }));
-}
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
 function isUrl(s: string): boolean {
@@ -72,8 +56,13 @@ function TextOrLink({ text }: { text: string }) {
   return <p className="prewrap">{text}</p>;
 }
 
+/** Keyed by job, so going from one job to another never shows the first one's applicants or messages. */
 export function JobDetail({ chain }: { chain: ChainConfig }) {
-  const { id: idParam } = useParams();
+  const { id } = useParams();
+  return <JobPage key={`${chain.key}/${id}`} chain={chain} idParam={id} />;
+}
+
+function JobPage({ chain, idParam }: { chain: ChainConfig; idParam: string | undefined }) {
   const id = idParam && /^\d+$/.test(idParam) ? BigInt(idParam) : null;
   const chainState = useChains()[chain.key];
   const w = useWallet();
@@ -438,9 +427,7 @@ export function JobDetail({ chain }: { chain: ChainConfig }) {
                           <Name address={a.wallet} handle={a.handle} />
                           {isWorker && <span className="muted small"> (working on it)</span>}
                           {a.barred && <span className="muted small"> (rejected or dropped)</span>}
-                          <span className="stats-line">
-                            Completed {a.stats.completed} · Rejected {a.stats.rejected} · Dropped {a.stats.dropped}
-                          </span>
+                          <ApplicantCounts chain={chain} wallet={a.wallet} version={applicantVersion} />
                           {a.note && <p className="applicant__note prewrap">{a.note}</p>}
                         </div>
                         {assignable && !a.barred && (
