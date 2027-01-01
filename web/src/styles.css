@@ -577,6 +577,10 @@ h2.label {
   margin: 0;
   padding: 0;
 }
+.chips legend:not(.visually-hidden) {
+  padding: 0;
+  margin-block-end: var(--space-sm);
+}
 .chip {
   position: relative;
 }
@@ -1308,6 +1312,10 @@ textarea[aria-invalid="true"] {
 }
 .kind--pick {
   border-style: dashed;
+}
+.kind--chain {
+  border-color: transparent;
+  background: var(--color-bg);
 }
 
 /* Pick mode: the applicant list on a job page */

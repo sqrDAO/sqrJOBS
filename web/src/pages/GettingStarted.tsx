@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import type { Address } from "viem";
 import { Notice } from "../components/Notice.tsx";
-import { explorerUrl } from "../lib/config.ts";
-import { useChain } from "../wallet/context.ts";
+import { CHAINS, type ChainConfig, multiChain } from "../lib/config.ts";
+import { useChains } from "../wallet/context.ts";
 
 type CopyState = "idle" | "copied" | "failed";
 
-function TokenAddress({ token }: { token: Address }) {
+function TokenAddress({ chain, token }: { chain: ChainConfig; token: Address }) {
   const [state, setState] = useState<CopyState>("idle");
   useEffect(() => {
     if (state !== "copied") return;
@@ -27,12 +27,12 @@ function TokenAddress({ token }: { token: Address }) {
     <>
       <h3>If USDC doesn't show in your wallet</h3>
       <p>Add it as a custom token with this address. Check it matches before you buy or receive.</p>
-      <p>USDC on BNB Smart Chain: {code}</p>
+      <p>USDC on {chain.network}: {code}</p>
       <p>
         <button type="button" className="btn btn--ghost btn--small" onClick={copy}>
           {state === "copied" ? "Copied" : "Copy address"}
         </button>{" "}
-        {explorerUrl && <a href={`${explorerUrl}/token/${token}`}>View on BscScan</a>}
+        {chain.explorer && <a href={`${chain.explorer.url}/token/${token}`}>View on {chain.explorer.name}</a>}
       </p>
       <p role="status" className={state === "failed" ? "hint" : "visually-hidden"}>
         {state === "copied" && "Address copied."}
@@ -43,8 +43,14 @@ function TokenAddress({ token }: { token: Address }) {
 }
 
 export function GettingStarted() {
-  const chainState = useChain();
-  const meta = chainState.status === "ready" ? chainState.meta : null;
+  const states = useChains();
+  const [params, setParams] = useSearchParams();
+  // The whole page is written for one network at a time, so a beginner never has to pick out their part.
+  const chain = CHAINS.find((c) => c.key === params.get("chain")) ?? CHAINS[0];
+  if (!chain) return null;
+  const { network, feeCoin } = chain;
+  const state = states[chain.key];
+  const meta = state.status === "ready" ? state.meta : null;
 
   return (
     <section className="prose start" aria-labelledby="start-title">
@@ -54,10 +60,28 @@ export function GettingStarted() {
         A few steps to set up a wallet, so you can take jobs or post them, and know what you are confirming.
       </p>
 
+      {multiChain && (
+        <fieldset className="chips">
+          <legend>Which network will you use? Each job is on one of them.</legend>
+          {CHAINS.map((c) => (
+            <label key={c.key} className="chip">
+              <input
+                type="radio"
+                name="chain"
+                value={c.key}
+                checked={c.key === chain.key}
+                onChange={() => setParams({ chain: c.key }, { replace: true, preventScrollReset: true })}
+              />
+              <span>{c.name}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+
       <h2>What you need</h2>
       <ul>
-        <li>Everyone: a wallet and a little BNB for network fees.</li>
-        <li>To post a job: also the reward in USDC on BNB Smart Chain (BEP-20).</li>
+        <li>Everyone: a wallet and a little {feeCoin} for network fees.</li>
+        <li>To post a job: also the reward in USDC on {network}{chain.key === "bsc" && " (BEP-20)"}.</li>
         <li>To take a job, you don't need USDC. The reward is paid to you in USDC.</li>
       </ul>
 
@@ -75,28 +99,31 @@ export function GettingStarted() {
           </p>
         </li>
         <li>
-          <h3>Get a little BNB for fees</h3>
+          <h3>Get a little {feeCoin} for fees</h3>
           <p>
-            Every transaction costs a small network fee, paid in BNB. Buy a small amount in your wallet app or on an
+            Every transaction costs a small network fee, paid in {feeCoin}. Buy a small amount in your wallet app or on an
             exchange. To receive it, copy your address from your wallet's Receive screen.
           </p>
           <Notice tone="warning" title="Pick the right network">
             <p>
-              When you send or buy BNB or USDC, pick BNB Smart Chain as the network. Exchanges often list it as "BSC" or
-              "BEP20". Funds sent on another network may not arrive.
+              When you send or buy {feeCoin} or USDC, pick {network} as the network.{" "}
+              {chain.key === "bsc"
+                ? 'Exchanges often list it as "BSC" or "BEP20".'
+                : 'Don\'t pick Ethereum or "ERC20": Base is a separate network, even though its fees are paid in ETH.'}{" "}
+              Funds sent on another network may not arrive.
             </p>
           </Notice>
         </li>
         <li>
           <h3>Get USDC (only to post)</h3>
           <p>If you only take jobs, skip this step.</p>
-          <p>Get enough USDC on BNB Smart Chain for the reward you want to offer, and send it to your wallet.</p>
+          <p>Get enough USDC on {network} for the reward you want to offer, and send it to your wallet.</p>
         </li>
         <li>
           <h3>Connect</h3>
           <p>
             Press <strong>Connect wallet</strong> at the top of the page and approve the request in your wallet. Your
-            wallet then asks to add BNB Smart Chain or switch to it. Approve that too.
+            wallet then asks to add {network} or switch to it, if it is on another network. Approve that too.
           </p>
           <p>
             If the button says <strong>No wallet found</strong>, this browser has no wallet. Install a wallet extension,
@@ -105,7 +132,7 @@ export function GettingStarted() {
         </li>
       </ol>
 
-      {meta && <TokenAddress token={meta.token} />}
+      {meta && <TokenAddress key={chain.key} chain={chain} token={meta.token} />}
 
       <h2>Before you confirm</h2>
       <div className="qa">
@@ -139,7 +166,7 @@ export function GettingStarted() {
               Nobody, including sqrDAO, can recover funds sent by mistake.
             </p>
             <p>
-              Binance-Peg USDC is upgradeable, and its issuer can pause the token or block addresses, which would stop
+              {chain.usdcName} is upgradeable, and its issuer can pause the token or block addresses, which would stop
               payouts and refunds for those addresses.
             </p>
           </Notice>
@@ -158,14 +185,14 @@ export function GettingStarted() {
           </p>
           <p>
             Taking a job needs no approval. Claiming or applying is one confirmation, and submitting is another. No USDC
-            leaves your wallet, only the BNB fee. If you take a job and deliver nothing, the poster can drop you after a
+            leaves your wallet, only the {feeCoin} fee. If you take a job and deliver nothing, the poster can drop you after a
             grace period.
           </p>
         </div>
         <div>
           <h3>What does it cost?</h3>
           <p>
-            sqrJOBS charges no fees. Each transaction costs a small network fee in BNB, and your wallet shows it before
+            sqrJOBS charges no fees. Each transaction costs a small network fee in {feeCoin}, and your wallet shows it before
             you confirm.
           </p>
         </div>

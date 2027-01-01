@@ -1,6 +1,8 @@
 import { Link } from "react-router";
 import { formatAmount, formatDateTime, relativeTime } from "../lib/format.ts";
+import { jobPath } from "../lib/jobs.ts";
 import { type Job, Kind, Mode, Status, ZERO_ADDRESS } from "../lib/types.ts";
+import { ChainTag } from "./ChainTag.tsx";
 import { KindTag } from "./KindTag.tsx";
 import { Name } from "./Name.tsx";
 import { StatusBadge } from "./StatusBadge.tsx";
@@ -17,6 +19,7 @@ export function JobCard({ job, decimals, symbol, now }: { job: Job; decimals: nu
       <div className="job-card__top">
         <span className="tags">
           <StatusBadge status={job.status} />
+          <ChainTag chain={job.chain} />
           <KindTag kind={job.kind} />
           {job.mode === Mode.Pick && (
             <span className="kind kind--pick">
@@ -27,7 +30,7 @@ export function JobCard({ job, decimals, symbol, now }: { job: Job; decimals: nu
         <span className="label">Job #{job.id.toString()}</span>
       </div>
       <h2 className="job-card__title">
-        <Link to={`/jobs/${job.id}`} className="stretched">
+        <Link to={jobPath(job.chain, job.id)} className="stretched">
           {firstLine(job.spec)}
         </Link>
       </h2>

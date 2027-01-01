@@ -1,9 +1,11 @@
 import { Link } from "react-router";
 import { Notice } from "../components/Notice.tsx";
 import { formatDateTime, relativeTime } from "../lib/format.ts";
+import { CHAINS } from "../lib/config.ts";
+import { jobPath } from "../lib/jobs.ts";
 import type { Due } from "../lib/updates.ts";
 import { useUpdates } from "../updates/context.ts";
-import { useNow, useWallet } from "../wallet/context.ts";
+import { useClock, useWallet } from "../wallet/context.ts";
 
 function Dues({ dues, now }: { dues: Due[]; now: number }) {
   if (dues.length === 0) return null;
@@ -26,7 +28,7 @@ function Dues({ dues, now }: { dues: Due[]; now: number }) {
 export function Updates() {
   const w = useWallet();
   const u = useUpdates();
-  const now = useNow(30_000);
+  const nowOn = useClock(30_000);
 
   return (
     <>
@@ -35,7 +37,7 @@ export function Updates() {
         <h1 id="updates-title">Updates</h1>
         <p className="lead">
           What changed on the jobs you posted or work on, and what needs you next. This is worked out in your browser
-          from the contract. Nothing about you is stored anywhere else.
+          from the {CHAINS.length > 1 ? "contracts" : "contract"}. Nothing about you is stored anywhere else.
         </p>
       </section>
 
@@ -64,11 +66,11 @@ export function Updates() {
             ) : (
               <ul className="update-list">
                 {u.attention.map((a) => (
-                  <li key={`${a.jobId}-${a.text}`} className="card update" data-urgent={a.urgent || undefined}>
-                    <Link to={`/jobs/${a.jobId}`} className="update__text">
+                  <li key={`${a.chain}-${a.jobId}-${a.text}`} className="card update" data-urgent={a.urgent || undefined}>
+                    <Link to={jobPath(a.chain, a.jobId)} className="update__text">
                       {a.text}
                     </Link>
-                    <Dues dues={a.dues} now={now} />
+                    <Dues dues={a.dues} now={nowOn(a.chain)} />
                   </li>
                 ))}
               </ul>
@@ -92,10 +94,10 @@ export function Updates() {
               <ul className="update-list" aria-live="polite">
                 {u.updates.map((x) => (
                   <li key={x.key} className="card update">
-                    <Link to={`/jobs/${x.jobId}`} className="update__text">
+                    <Link to={jobPath(x.chain, x.jobId)} className="update__text">
                       {x.text}
                     </Link>
-                    <Dues dues={x.dues} now={now} />
+                    <Dues dues={x.dues} now={nowOn(x.chain)} />
                   </li>
                 ))}
               </ul>

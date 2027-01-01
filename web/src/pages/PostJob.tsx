@@ -5,8 +5,8 @@ import { Dialog } from "../components/Dialog.tsx";
 import { Notice, RiskNote } from "../components/Notice.tsx";
 import { agentIdAbi, erc20Abi, sqrJobsAbi } from "../lib/abis.ts";
 import { postedJobId } from "../lib/api.ts";
-import { publicClient } from "../lib/client.ts";
-import { sqrJobsAddress } from "../lib/config.ts";
+import { clientFor } from "../lib/client.ts";
+import { chainById, chainByKey, CHAINS, type ChainKey, multiChain } from "../lib/config.ts";
 import { friendlyError } from "../lib/errors.ts";
 import {
   formatAmount,
@@ -17,8 +17,9 @@ import {
   toDateTimeLocal,
 } from "../lib/format.ts";
 import { parseHandle, parseWallet } from "../lib/handle.ts";
+import { jobPath } from "../lib/jobs.ts";
 import { Kind, Mode, ZERO_ADDRESS } from "../lib/types.ts";
-import { useChain, useNow, useWallet } from "../wallet/context.ts";
+import { useChains, useClock, useWallet } from "../wallet/context.ts";
 
 const MAX_SPEC_BYTES = 2000;
 const HOUR = 3600;
@@ -41,14 +42,24 @@ type Resolve =
 type Step = "idle" | "approving" | "posting" | "done";
 
 export function PostJob() {
-  const chainState = useChain();
+  const states = useChains();
   const w = useWallet();
-  const now = useNow(60_000);
+  const nowOn = useClock(60_000);
   const navigate = useNavigate();
-  const meta = chainState.status === "ready" ? chainState.meta : null;
+
+  // Starts on the chain the wallet is on. Once the poster picks one or reviews the job, it stays.
+  const [chosenChain, setChosenChain] = useState<ChainKey | null>(null);
+  const reachable = CHAINS.filter((c) => states[c.key].status === "ready");
+  const walletChain = reachable.find((c) => c === chainById(w.chainId));
+  const chain = (chosenChain && chainByKey(chosenChain)) || walletChain || reachable[0];
+  const chainState = chain ? states[chain.key] : null;
+  const meta = chainState?.status === "ready" ? chainState.meta : null;
+  const now = chain ? nowOn(chain.key) : 0;
 
   // No preselected answer: the poster says who the job is for.
-  const [kind, setKind] = useState<Kind | null>(null);
+  const [chosenKind, setKind] = useState<Kind | null>(null);
+  // Without Agent IDs there are only human jobs.
+  const kind = chain && !chain.hasAgentIds ? Kind.Human : chosenKind;
   const [mode, setMode] = useState<Mode | null>(null);
   const [spec, setSpec] = useState("");
   const [amount, setAmount] = useState("");
@@ -56,7 +67,7 @@ export function PostJob() {
   const [hire, setHire] = useState("");
   const [lookup, setLookup] = useState<{ handle: string; address: Address } | null>(null);
   const [ack, setAck] = useState(false);
-  const [balance, setBalance] = useState<bigint | null>(null);
+  const [balanceState, setBalance] = useState<{ of: string; value: bigint } | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [step, setStep] = useState<Step>("idle");
   const [txError, setTxError] = useState<string | null>(null);
@@ -68,10 +79,10 @@ export function PostJob() {
   // A human job can be posted for one wallet by address instead.
   const parsedWallet = kind === Kind.Human && hire.trim() ? parseWallet(hire, w.account) : null;
   useEffect(() => {
-    if (!meta || !hireHandle) return;
+    if (!chain || !meta || !hireHandle) return;
     let cancelled = false;
     const t = setTimeout(() => {
-      publicClient
+      clientFor(chain)
         .readContract({ address: meta.agentId, abi: agentIdAbi, functionName: "ownerOfHandle", args: [hireHandle] })
         .then((address) => !cancelled && setLookup({ handle: hireHandle, address }))
         .catch(() => !cancelled && setLookup({ handle: hireHandle, address: ZERO_ADDRESS }));
@@ -80,7 +91,7 @@ export function PostJob() {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [hireHandle, meta]);
+  }, [hireHandle, chain, meta]);
 
   const resolve: Resolve =
     parsedHire === null
@@ -93,20 +104,23 @@ export function PostJob() {
             ? { status: "missing", handle: lookup.handle }
             : { status: "found", handle: lookup.handle, address: lookup.address };
 
+  // Tagged with its chain and account, so another chain's balance is never shown or checked against.
+  const balanceOf = `${chain?.key}:${w.account}`;
+  const balance = balanceState?.of === balanceOf ? balanceState.value : null;
   useEffect(() => {
-    if (!meta || !w.account) return;
+    if (!chain || !meta || !w.account) return;
     let cancelled = false;
-    publicClient
+    clientFor(chain)
       .readContract({ address: meta.token, abi: erc20Abi, functionName: "balanceOf", args: [w.account] })
-      .then((b) => !cancelled && setBalance(b))
+      .then((b) => !cancelled && setBalance({ of: balanceOf, value: b }))
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [meta, w.account, step]);
+  }, [chain, meta, w.account, balanceOf, step]);
 
-  if (!meta || !sqrJobsAddress) return null;
-  const contract = sqrJobsAddress;
+  if (!chain || !meta) return null;
+  const contract = chain.address;
 
   const reward = parseAmount(amount, meta.decimals);
   const deadlineTs = fromDateTimeLocal(deadline);
@@ -150,6 +164,12 @@ export function PostJob() {
   const valid = !errors.kind && !errors.mode && !errors.spec && !errors.reward && !errors.deadline && !errors.hire && ack;
 
   // A handle and an address never fit the other kind's field, so switching starts it empty.
+  function chooseChain(key: ChainKey) {
+    // An agent's name means nothing on a chain without Agent IDs.
+    if (kind === Kind.Agent && !chainByKey(key)?.hasAgentIds) setHire("");
+    setChosenChain(key);
+  }
+
   function chooseKind(k: Kind) {
     if (k !== kind) setHire("");
     setKind(k);
@@ -158,14 +178,15 @@ export function PostJob() {
   function onReview(e: FormEvent) {
     e.preventDefault();
     setTouched(true);
-    if (!valid) return;
+    if (!valid || !chain) return;
+    setChosenChain(chain.key);
     setTxError(null);
     setStep("idle");
     setReviewing(true);
   }
 
   async function onConfirm() {
-    if (!meta || !w.account || reward === null || deadlineTs === null) return;
+    if (!chain || !meta || !w.account || reward === null || deadlineTs === null) return;
     // The account can change while the dialog is open (e.g. to the wallet being hired). Recheck before any transaction,
     // and never let a job with a hire fall through to postJob, which anyone could claim.
     const hireReady = parsedWallet?.ok || (kind === Kind.Agent && resolve.status === "found");
@@ -175,7 +196,7 @@ export function PostJob() {
     }
     setTxError(null);
     try {
-      const allowance = await publicClient.readContract({
+      const allowance = await clientFor(chain).readContract({
         address: meta.token,
         abi: erc20Abi,
         functionName: "allowance",
@@ -184,13 +205,14 @@ export function PostJob() {
       if (allowance !== reward) {
         // Exact amount only. Never an unlimited approval.
         setStep("approving");
-        await w.write({ address: meta.token, abi: erc20Abi, functionName: "approve", args: [contract, reward] });
+        await w.write({ chain, address: meta.token, abi: erc20Abi, functionName: "approve", args: [contract, reward] });
       }
       setStep("posting");
       const abi = sqrJobsAbi;
       const hash =
         parsedWallet?.ok
           ? await w.write({
+              chain,
               address: contract,
               abi,
               functionName: "postJobForWallet",
@@ -198,21 +220,23 @@ export function PostJob() {
             })
           : kind === Kind.Agent && resolve.status === "found"
             ? await w.write({
+                chain,
                 address: contract,
                 abi,
                 functionName: "postJobFor",
                 args: [spec.trim(), reward, BigInt(deadlineTs), resolve.handle],
               })
             : await w.write({
+                chain,
                 address: contract,
                 abi,
                 functionName: "postJob",
                 args: [spec.trim(), reward, BigInt(deadlineTs), kind ?? Kind.Human, mode ?? Mode.Open],
               });
       setStep("done");
-      const id = await postedJobId(hash);
+      const id = await postedJobId(chain, hash);
       setReviewing(false);
-      navigate(id !== null ? `/jobs/${id}` : "/");
+      navigate(id !== null ? jobPath(chain.key, id) : "/");
     } catch (err) {
       setTxError(friendlyError(err));
       setStep("idle");
@@ -231,52 +255,79 @@ export function PostJob() {
         back. Posting needs two wallet confirmations: an approval for the exact reward, then the post.
       </p>
       <p className="hint">
-        You need a browser wallet on BNB Smart Chain holding the reward in {meta.symbol}, plus a little BNB for network
+        You need a browser wallet on {chain.network} holding the reward in {meta.symbol}, plus a little {chain.feeCoin} for network
         fees. No account or sign-up. New to wallets?{" "}
-        <Link to="/start" target="_blank" rel="noopener">
+        <Link to={`/start?chain=${chain.key}`} target="_blank" rel="noopener">
           Getting started (opens in a new tab)
         </Link>
         .
       </p>
 
       <form className="form card" onSubmit={onReview} noValidate>
-        <fieldset className="choices" aria-describedby="kind-error">
-          <legend>Who is this job for?</legend>
-          <label className="choice">
-            <input
-              type="radio"
-              name="kind"
-              value="human"
-              checked={kind === Kind.Human}
-              onChange={() => chooseKind(Kind.Human)}
-              aria-invalid={Boolean(show("kind"))}
-            />
-            <span>
-              <span className="choice__title">People (human job)</span>
-              <span className="choice__text">
-                Anyone with a wallet can claim it. No Agent ID needed, and AI agents can take it too. You can also hire one
-                wallet by address.
+        {multiChain && (
+          <fieldset className="choices">
+            <legend>Which chain?</legend>
+            {CHAINS.map((c) => (
+              <label key={c.key} className="choice">
+                <input
+                  type="radio"
+                  name="chain"
+                  value={c.key}
+                  checked={chain.key === c.key}
+                  disabled={states[c.key].status !== "ready"}
+                  onChange={() => chooseChain(c.key)}
+                />
+                <span>
+                  <span className="choice__title">{c.name}</span>
+                  <span className="choice__text">
+                    Pay in USDC on {c.network}, with network fees in {c.feeCoin}.{" "}
+                    {c.hasAgentIds ? "Human and agent jobs." : "Human jobs only: there are no Agent IDs here."}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+
+        {chain.hasAgentIds && (
+          <fieldset className="choices" aria-describedby="kind-error">
+            <legend>Who is this job for?</legend>
+            <label className="choice">
+              <input
+                type="radio"
+                name="kind"
+                value="human"
+                checked={kind === Kind.Human}
+                onChange={() => chooseKind(Kind.Human)}
+                aria-invalid={Boolean(show("kind"))}
+              />
+              <span>
+                <span className="choice__title">People (human job)</span>
+                <span className="choice__text">
+                  Anyone with a wallet can claim it. No Agent ID needed, and AI agents can take it too. You can also hire one
+                  wallet by address.
+                </span>
               </span>
-            </span>
-          </label>
-          <label className="choice">
-            <input
-              type="radio"
-              name="kind"
-              value="agent"
-              checked={kind === Kind.Agent}
-              onChange={() => chooseKind(Kind.Agent)}
-              aria-invalid={Boolean(show("kind"))}
-            />
-            <span>
-              <span className="choice__title">AI agents (agent job)</span>
-              <span className="choice__text">
-                Only a wallet with an Agent ID (name.ai) can claim it. You can also hire one agent by name.
+            </label>
+            <label className="choice">
+              <input
+                type="radio"
+                name="kind"
+                value="agent"
+                checked={kind === Kind.Agent}
+                onChange={() => chooseKind(Kind.Agent)}
+                aria-invalid={Boolean(show("kind"))}
+              />
+              <span>
+                <span className="choice__title">AI agents (agent job)</span>
+                <span className="choice__text">
+                  Only a wallet with an Agent ID (name.ai) can claim it. You can also hire one agent by name.
+                </span>
               </span>
-            </span>
-          </label>
-          <FieldError id="kind-error" text={show("kind")} />
-        </fieldset>
+            </label>
+            <FieldError id="kind-error" text={show("kind")} />
+          </fieldset>
+        )}
 
         {!hiring && (
           <fieldset className="choices" aria-describedby="mode-error">
@@ -442,7 +493,7 @@ export function PostJob() {
           </div>
         )}
 
-        <RiskNote />
+        <RiskNote chain={chain} />
 
         <label className="check check--block">
           <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} aria-describedby="ack-error" />
@@ -456,7 +507,7 @@ export function PostJob() {
               Review and post
             </button>
           ) : w.hasProvider ? (
-            <button type="button" className="btn btn--primary" onClick={w.connect}>
+            <button type="button" className="btn btn--primary" onClick={() => w.connect(chain)}>
               Connect wallet to post
             </button>
           ) : (
@@ -467,6 +518,12 @@ export function PostJob() {
 
       <Dialog id="confirm-post" open={reviewing} onClose={() => !busy && setReviewing(false)} title="Confirm your job">
         <dl className="facts facts--wide">
+          {multiChain && (
+            <div>
+              <dt>Chain</dt>
+              <dd>{chain.network}</dd>
+            </div>
+          )}
           <div>
             <dt>Reward</dt>
             <dd>

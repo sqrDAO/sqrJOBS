@@ -24,6 +24,20 @@ export default defineConfig({
       url: configVariable("BSC_RPC_URL"),
       accounts: [configVariable("DEPLOYER_PRIVATE_KEY")],
     },
+    base: {
+      type: "http",
+      chainType: "op",
+      chainId: 8453,
+      url: configVariable("BASE_RPC_URL"),
+      accounts: [configVariable("DEPLOYER_PRIVATE_KEY")],
+    },
+    // Local development: a second Hardhat node that stands in for Base (see README).
+    localbase: {
+      type: "http",
+      chainType: "l1",
+      chainId: 31338,
+      url: "http://127.0.0.1:8546",
+    },
   },
   verify: {
     etherscan: {

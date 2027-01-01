@@ -1,8 +1,8 @@
 import { NavLink, Outlet } from "react-router";
-import { chainKey, explorerUrl, sqrJobsAddress } from "../lib/config.ts";
+import { CHAINS, isLocal, multiChain } from "../lib/config.ts";
 import { shortAddress } from "../lib/format.ts";
 import { useUpdates } from "../updates/context.ts";
-import { useChain, useWallet } from "../wallet/context.ts";
+import { useChains, useWallet } from "../wallet/context.ts";
 import { Notice } from "./Notice.tsx";
 import { ThemeSwitch } from "./ThemeSwitch.tsx";
 import { WalletButton } from "./WalletButton.tsx";
@@ -16,7 +16,9 @@ const LINKS = [
 ];
 
 export function Layout() {
-  const chainState = useChain();
+  const states = useChains();
+  const down = CHAINS.filter((c) => states[c.key].status === "error");
+  const anyReady = CHAINS.some((c) => states[c.key].status === "ready");
   const w = useWallet();
   const updates = useUpdates();
 
@@ -57,7 +59,7 @@ export function Layout() {
       </header>
 
       <main id="main" className="container main" tabIndex={-1}>
-        {chainKey === "localhost" && (
+        {isLocal && (
           <p className="dev-banner">Local development chain. Nothing here is real money.</p>
         )}
         {w.error && (
@@ -65,8 +67,8 @@ export function Layout() {
             <p>{w.error}</p>
           </Notice>
         )}
-        {chainState.status === "missing-address" ? (
-          chainKey === "localhost" ? (
+        {CHAINS.length === 0 ? (
+          isLocal ? (
             <Notice tone="warning" title="Contract not configured">
               <p>
                 Set <code>VITE_SQRJOBS_ADDRESS</code> in <code>web/.env.local</code> to the address printed by dev-seed.
@@ -75,16 +77,31 @@ export function Layout() {
           ) : (
             <LaunchingSoon />
           )
-        ) : chainState.status === "error" ? (
+        ) : down.length === CHAINS.length ? (
           <Notice tone="error" title="Cannot reach the chain" live>
-            <p>{chainState.error}</p>
+            {down.map((c) => {
+              const s = states[c.key];
+              return (
+                <p key={c.key}>
+                  {multiChain && `${c.name}: `}
+                  {s.status === "error" && s.error}
+                </p>
+              );
+            })}
           </Notice>
-        ) : chainState.status === "loading" ? (
+        ) : !anyReady ? (
           <p className="muted" role="status">
             Connecting to the chain…
           </p>
         ) : (
-          <Outlet />
+          <>
+            {down.length > 0 && (
+              <Notice tone="warning" title={`Cannot reach ${down.map((c) => c.name).join(", ")} right now`} live>
+                <p>Its jobs are missing from this page. Your jobs and rewards there are not affected. Reload to try again.</p>
+              </Notice>
+            )}
+            <Outlet />
+          </>
         )}
       </main>
 
@@ -98,16 +115,22 @@ export function Layout() {
             . No fees, no admin keys. The escrow contract is unaudited. Rewards are in USDC, whose issuer can pause the
             token or block addresses, which would stop payouts and refunds for those addresses.
           </p>
-          {sqrJobsAddress && (
+          {CHAINS.length > 0 && (
             <p className="mono">
               Contract{" "}
-              {explorerUrl ? (
-                <a href={`${explorerUrl}/address/${sqrJobsAddress}`} rel="noopener">
-                  {shortAddress(sqrJobsAddress)}
-                </a>
-              ) : (
-                <span title={sqrJobsAddress}>{shortAddress(sqrJobsAddress)}</span>
-              )}
+              {CHAINS.map((c, i) => (
+                <span key={c.key}>
+                  {i > 0 && " · "}
+                  {multiChain && `${c.name} `}
+                  {c.explorer ? (
+                    <a href={`${c.explorer.url}/address/${c.address}`} rel="noopener">
+                      {shortAddress(c.address)}
+                    </a>
+                  ) : (
+                    <span title={c.address}>{shortAddress(c.address)}</span>
+                  )}
+                </span>
+              ))}
             </p>
           )}
         </div>

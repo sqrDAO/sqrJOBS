@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createWalletClient, custom, getAddress, numberToHex, type Address, type EIP1193Provider } from "viem";
 import { agentIdAbi } from "../lib/abis.ts";
-import { publicClient } from "../lib/client.ts";
-import { chain } from "../lib/config.ts";
+import { clientFor } from "../lib/client.ts";
+import { chainById, CHAINS, type ChainConfig } from "../lib/config.ts";
 import { friendlyError } from "../lib/errors.ts";
-import { useChain, WalletContext, type WalletState, type WriteRequest } from "./context.ts";
+import { useChains, WalletContext, type WalletState, type WriteRequest } from "./context.ts";
 
 declare global {
   interface Window {
@@ -33,10 +33,14 @@ function remembered(): boolean {
   }
 }
 
+/** The chain with the Agent ID registry. */
+const agentChain = CHAINS.find((c) => c.hasAgentIds);
+
 export function WalletProvider({ children }: { children: ReactNode }) {
   const provider = typeof window !== "undefined" ? window.ethereum : undefined;
-  const chainState = useChain();
-  const agentRegistry = chainState.status === "ready" ? chainState.meta.agentId : null;
+  const states = useChains();
+  const agentState = agentChain ? states[agentChain.key] : null;
+  const agentRegistry = agentState?.status === "ready" ? agentState.meta.agentId : null;
 
   const [account, setAccount] = useState<Address | null>(null);
   const [chainId, setChainId] = useState<number | null>(null);
@@ -75,11 +79,12 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }, [provider, applyAccounts]);
 
   useEffect(() => {
-    if (!account || !agentRegistry) return;
+    if (!account || !agentRegistry || !agentChain) return;
+    const client = clientFor(agentChain);
     let cancelled = false;
     Promise.all([
-      publicClient.readContract({ address: agentRegistry, abi: agentIdAbi, functionName: "balanceOf", args: [account] }),
-      publicClient.readContract({ address: agentRegistry, abi: agentIdAbi, functionName: "handleOf", args: [account] }),
+      client.readContract({ address: agentRegistry, abi: agentIdAbi, functionName: "balanceOf", args: [account] }),
+      client.readContract({ address: agentRegistry, abi: agentIdAbi, functionName: "handleOf", args: [account] }),
     ])
       .then(([balance, handle]) => {
         if (!cancelled) setAgent({ isAgent: balance > 0n, handle });
@@ -93,7 +98,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     };
   }, [account, agentRegistry, agentNonce]);
 
-  const switchChain = useCallback(async () => {
+  const switchChain = useCallback(async ({ chain }: ChainConfig) => {
     if (!provider) throw new Error("No wallet found.");
     try {
       await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: numberToHex(chain.id) }] });
@@ -117,7 +122,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setChainId(chain.id);
   }, [provider]);
 
-  const connect = useCallback(async () => {
+  const connect = useCallback(async (chain?: ChainConfig) => {
     if (!provider) return;
     setConnecting(true);
     setError(null);
@@ -127,7 +132,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       remember(true);
       const id = Number(await provider.request({ method: "eth_chainId" }));
       setChainId(id);
-      if (id !== chain.id) await switchChain();
+      const target = chain ?? chainById(id) ?? CHAINS[0];
+      if (target && id !== target.chain.id) await switchChain(target);
     } catch (err) {
       setError(friendlyError(err));
     } finally {
@@ -144,18 +150,19 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     async (req: WriteRequest) => {
       if (!provider || !account) throw new Error("Connect a wallet first.");
       const current = Number(await provider.request({ method: "eth_chainId" }));
-      if (current !== chain.id) await switchChain();
+      if (current !== req.chain.chain.id) await switchChain(req.chain);
+      const client = clientFor(req.chain);
       // Simulate first so a revert shows a clear reason before the wallet prompt.
-      const { request } = await publicClient.simulateContract({
+      const { request } = await client.simulateContract({
         account,
         address: req.address,
         abi: req.abi,
         functionName: req.functionName,
         args: req.args,
-      } as Parameters<typeof publicClient.simulateContract>[0]);
-      const wallet = createWalletClient({ account, chain, transport: custom(provider) });
+      } as Parameters<typeof client.simulateContract>[0]);
+      const wallet = createWalletClient({ account, chain: req.chain.chain, transport: custom(provider) });
       const hash = await wallet.writeContract(request as Parameters<typeof wallet.writeContract>[0]);
-      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      const receipt = await client.waitForTransactionReceipt({ hash });
       if (receipt.status !== "success") throw new Error("The transaction reverted.");
       return hash;
     },
@@ -169,7 +176,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       hasProvider: Boolean(provider),
       account,
       chainId,
-      wrongChain: account !== null && chainId !== null && chainId !== chain.id,
+      wrongChain: account !== null && chainId !== null && !chainById(chainId),
       connecting,
       error,
       agent,
