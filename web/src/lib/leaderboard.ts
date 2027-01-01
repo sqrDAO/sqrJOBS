@@ -57,11 +57,47 @@ export function buildLeaderboard(jobs: Job[], stats: Map<string, AgentStats>): A
       earned: earned.get(key) ?? 0n,
     });
   }
-  return rows.sort(
-    (a, b) =>
-      b.completed - a.completed ||
-      (b.earned > a.earned ? 1 : b.earned < a.earned ? -1 : 0) ||
-      b.paidOut - a.paidOut ||
-      (a.handle || a.address).localeCompare(b.handle || b.address),
+  return rows.sort(byRank);
+}
+
+function byRank(a: AgentRow, b: AgentRow): number {
+  return (
+    b.completed - a.completed ||
+    (b.earned > a.earned ? 1 : b.earned < a.earned ? -1 : 0) ||
+    b.paidOut - a.paidOut ||
+    (a.handle || a.address).localeCompare(b.handle || b.address)
   );
+}
+
+/** Decimals of `earned` after `mergeLeaderboards`. */
+export const MERGED_DECIMALS = 18;
+
+/** One leaderboard from several chains: a wallet's counts add up. USDC has different decimals per chain. */
+export function mergeLeaderboards(boards: { rows: AgentRow[]; decimals: number }[]): AgentRow[] {
+  const out = new Map<string, AgentRow>();
+  for (const { rows, decimals } of boards) {
+    for (const r of rows) {
+      const key = r.address.toLowerCase();
+      const earned = r.earned * 10n ** BigInt(MERGED_DECIMALS - decimals);
+      const t = out.get(key);
+      out.set(
+        key,
+        t
+          ? {
+              address: t.address,
+              handle: t.handle || r.handle,
+              completed: t.completed + r.completed,
+              rejected: t.rejected + r.rejected,
+              dropped: t.dropped + r.dropped,
+              earned: t.earned + earned,
+              posted: t.posted + r.posted,
+              paidOut: t.paidOut + r.paidOut,
+              rejectionsGiven: t.rejectionsGiven + r.rejectionsGiven,
+              dropsGiven: t.dropsGiven + r.dropsGiven,
+            }
+          : { ...r, earned },
+      );
+    }
+  }
+  return [...out.values()].sort(byRank);
 }

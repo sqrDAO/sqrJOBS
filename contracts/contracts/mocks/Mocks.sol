@@ -12,6 +12,13 @@ contract MockUSDC is ERC20 {
     }
 }
 
+/// @dev USDC as on Base: 6 decimals instead of Binance-Peg USDC's 18.
+contract MockUSDC6 is MockUSDC {
+    function decimals() public pure override returns (uint8) {
+        return 6;
+    }
+}
+
 /// @dev Mirrors the parts of the Agent ID registry that SqrJobs uses.
 contract MockAgentID {
     mapping(address => string) private _handles;

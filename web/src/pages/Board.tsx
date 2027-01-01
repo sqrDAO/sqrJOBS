@@ -3,68 +3,99 @@ import { Link } from "react-router";
 import { JobCard } from "../components/JobCard.tsx";
 import { Notice } from "../components/Notice.tsx";
 import { fetchJobCount, fetchJobs } from "../lib/api.ts";
-import { filterJobs, KIND_FILTERS, type KindFilter, nextPage, STATUS_FILTERS, type StatusFilter } from "../lib/board.ts";
-import { sqrJobsAddress } from "../lib/config.ts";
-import type { Job } from "../lib/types.ts";
-import { useChain, useNow, useWallet } from "../wallet/context.ts";
+import {
+  type ChainList,
+  filterJobs,
+  KIND_FILTERS,
+  type KindFilter,
+  mergeChains,
+  nextPage,
+  STATUS_FILTERS,
+  type StatusFilter,
+} from "../lib/board.ts";
+import { CHAINS, type ChainConfig, type ChainKey, multiChain } from "../lib/config.ts";
+import { useChains, useClock, useWallet } from "../wallet/context.ts";
 
 const PAGE_SIZE = 20;
 
+interface Loaded extends ChainList {
+  /** Whether the chain's job count is known. */
+  counted: boolean;
+  loading: boolean;
+  error: string | null;
+}
+const START: Loaded = { jobs: [], total: 0, counted: false, loading: true, error: null };
+
+const CHAIN_FILTERS: { value: "all" | ChainKey; label: string }[] = [
+  { value: "all", label: "All chains" },
+  ...CHAINS.map((c) => ({ value: c.key, label: c.name })),
+];
+
 export function Board() {
-  const chainState = useChain();
+  const states = useChains();
   const w = useWallet();
-  const now = useNow(30_000);
-  const [total, setTotal] = useState<number | null>(null);
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const nowOn = useClock(30_000);
+  const [lists, setLists] = useState<Record<ChainKey, Loaded>>({ bsc: START, base: START });
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [kind, setKind] = useState<KindFilter>("all");
+  const [chainFilter, setChainFilter] = useState<"all" | ChainKey>("all");
   const [mine, setMine] = useState(false);
 
-  const loadMore = useCallback(async (known: number, loaded: number) => {
-    if (!sqrJobsAddress) return;
-    const page = nextPage(known, loaded, PAGE_SIZE);
-    if (!page) {
-      // Nothing (more) to fetch, for example when the contract has no jobs yet.
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
+  /** Load a chain's next page of older jobs. */
+  const loadPage = useCallback(async (c: ChainConfig, total: number, loaded: number) => {
+    const update = (patch: (l: Loaded) => Partial<Loaded>) =>
+      setLists((prev) => ({ ...prev, [c.key]: { ...prev[c.key], ...patch(prev[c.key]) } }));
+    const page = nextPage(total, loaded, PAGE_SIZE);
+    update(() => ({ total, counted: true, loading: page !== null, error: null }));
+    if (!page) return;
     try {
-      const newestFirst = (await fetchJobs(sqrJobsAddress, page.from, page.count)).reverse();
-      setJobs((prev) => [...prev, ...newestFirst]);
+      const newestFirst = (await fetchJobs(c, page.from, page.count)).reverse();
+      // Skip a page that is already in the list (the same page requested twice).
+      update((l) => ({ loading: false, jobs: l.jobs.length === loaded ? [...l.jobs, ...newestFirst] : l.jobs }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
+      update(() => ({ loading: false, error: err instanceof Error ? err.message : String(err) }));
     }
   }, []);
 
   useEffect(() => {
-    if (!sqrJobsAddress) return;
     let cancelled = false;
-    fetchJobCount(sqrJobsAddress)
-      .then((count) => {
-        if (cancelled) return;
-        setTotal(count);
-        return loadMore(count, 0);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
-          setLoading(false);
-        }
-      });
+    for (const c of CHAINS) {
+      fetchJobCount(c)
+        .then((count) => (cancelled ? undefined : loadPage(c, count, 0)))
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          const error = err instanceof Error ? err.message : String(err);
+          setLists((prev) => ({ ...prev, [c.key]: { ...prev[c.key], loading: false, error } }));
+        });
+    }
     return () => {
       cancelled = true;
     };
-  }, [loadMore]);
+  }, [loadPage]);
 
-  const meta = chainState.status === "ready" ? chainState.meta : null;
+  // Rewards can only be shown once a chain's token is known, so a chain counts from then on.
+  const selected = CHAINS.filter((c) => chainFilter === "all" || c.key === chainFilter);
+  const ready = selected.filter((c) => states[c.key].status === "ready");
+  const failed = ready.filter((c) => lists[c.key].error);
+  const loading = selected.some((c) => states[c.key].status === "loading" || (states[c.key].status === "ready" && lists[c.key].loading));
+  const counted = ready.filter((c) => lists[c.key].counted);
+  const total = counted.length > 0 ? counted.reduce((n, c) => n + lists[c.key].total, 0) : null;
+  // A chain that failed to load more must not hold back the other chains' older jobs.
+  const jobs = mergeChains(
+    ready.map((c) => {
+      const l = lists[c.key];
+      return l.error ? { jobs: l.jobs, total: l.jobs.length } : l;
+    }),
+  );
   const mineActive = mine && w.account !== null;
   const shown = filterJobs(jobs, filter, mineActive ? w.account : null, kind);
   const more = total !== null && jobs.length < total;
+  const loadMore = () => {
+    for (const c of counted) {
+      const l = lists[c.key];
+      if (l.jobs.length < l.total) void loadPage(c, l.total, l.jobs.length);
+    }
+  };
 
   return (
     <>
@@ -92,6 +123,23 @@ export function Board() {
             Jobs {total !== null && <span className="count">{total}</span>}
           </h2>
           <form className="filters" onSubmit={(e) => e.preventDefault()}>
+            {multiChain && (
+              <fieldset className="chips">
+                <legend className="visually-hidden">Chain</legend>
+                {CHAIN_FILTERS.map((f) => (
+                  <label key={f.value} className="chip">
+                    <input
+                      type="radio"
+                      name="chain"
+                      value={f.value}
+                      checked={chainFilter === f.value}
+                      onChange={() => setChainFilter(f.value)}
+                    />
+                    <span>{f.label}</span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <fieldset className="chips">
               <legend className="visually-hidden">Job type</legend>
               {KIND_FILTERS.map((f) => (
@@ -140,21 +188,28 @@ export function Board() {
           </form>
         </div>
 
-        {error && (
-          <Notice tone="error" live>
-            <p>Could not load jobs: {error}</p>
+        {failed.map((c) => (
+          <Notice key={c.key} tone="error" live>
+            <p>
+              Could not load jobs{multiChain && ` on ${c.name}`}: {lists[c.key].error}
+            </p>
           </Notice>
-        )}
+        ))}
 
-        {meta && shown.length > 0 && (
+        {shown.length > 0 && (
           <ul className="job-list" aria-live="polite">
-            {shown.map((j) => (
-              <JobCard key={j.id.toString()} job={j} decimals={meta.decimals} symbol={meta.symbol} now={now} />
-            ))}
+            {shown.map((j) => {
+              const state = states[j.chain];
+              if (state.status !== "ready") return null;
+              const { decimals, symbol } = state.meta;
+              return (
+                <JobCard key={`${j.chain}-${j.id}`} job={j} decimals={decimals} symbol={symbol} now={nowOn(j.chain)} />
+              );
+            })}
           </ul>
         )}
 
-        {!loading && !error && shown.length === 0 && (
+        {!loading && failed.length === 0 && shown.length === 0 && (
           <div className="empty">
             {total === 0 ? (
               <p>
@@ -173,7 +228,7 @@ export function Board() {
             </p>
           ) : (
             more && (
-              <button type="button" className="btn btn--secondary" onClick={() => loadMore(total, jobs.length)}>
+              <button type="button" className="btn btn--secondary" onClick={loadMore}>
                 Load older jobs ({total - jobs.length} more)
               </button>
             )

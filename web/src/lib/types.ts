@@ -1,4 +1,5 @@
 import type { Address } from "viem";
+import type { ChainKey } from "./config.ts";
 
 export const Status = {
   None: 0,
@@ -46,6 +47,8 @@ export const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000" as Addr
 
 /** A job as the UI uses it: the contract's JobView flattened, with uint64 times as numbers (unix seconds). */
 export interface Job {
+  /** The chain it lives on. Ids count up separately on each chain. */
+  chain: ChainKey;
   id: bigint;
   kind: Kind;
   mode: Mode;
@@ -97,8 +100,9 @@ export interface RawJobView {
   dropAvailableAt: bigint;
 }
 
-export function toJob(v: RawJobView): Job {
+export function toJob(v: RawJobView, chain: ChainKey): Job {
   return {
+    chain,
     id: v.id,
     kind: v.job.kind === Kind.Human ? Kind.Human : Kind.Agent,
     mode: v.job.mode === Mode.Pick ? Mode.Pick : Mode.Open,

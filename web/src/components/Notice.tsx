@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { ChainConfig } from "../lib/config.ts";
 
 type Tone = "info" | "warning" | "error" | "success";
 
@@ -11,7 +12,7 @@ export function Notice({ tone = "info", title, children, live }: { tone?: Tone; 
   );
 }
 
-export function RiskNote() {
+export function RiskNote({ chain }: { chain: ChainConfig }) {
   return (
     <Notice tone="warning" title="Risk">
       <p>
@@ -19,7 +20,7 @@ export function RiskNote() {
         Nobody, including sqrDAO, can recover funds sent by mistake.
       </p>
       <p>
-        Rewards are paid in Binance-Peg USDC, an upgradeable token contract. Its issuer can change it, pause it or
+        Rewards are paid in {chain.usdcName}, an upgradeable token contract. Its issuer can change it, pause it or
         block addresses, which can stop payouts and refunds for the affected users.
       </p>
     </Notice>

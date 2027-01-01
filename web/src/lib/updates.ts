@@ -1,7 +1,9 @@
 import type { Address } from "viem";
 import { dropState, reviewEndsAt } from "./actions.ts";
 import { involves } from "./board.ts";
+import type { ChainKey } from "./config.ts";
 import { displayName, formatAmount } from "./format.ts";
+import { jobLabel } from "./jobs.ts";
 import { type Job, Mode, Status, ZERO_ADDRESS } from "./types.ts";
 
 /**
@@ -19,7 +21,7 @@ export interface SeenJob {
   submittedAt: number;
 }
 
-/** Job id (decimal string) to what the wallet last saw. Only jobs the wallet is part of. */
+/** Job id (decimal string) to what the wallet last saw, for one chain. Only jobs the wallet is part of. */
 export type Snapshot = Record<string, SeenJob>;
 
 export interface Due {
@@ -30,12 +32,14 @@ export interface Due {
 export interface Update {
   /** Stable for one change of one job: used to show each browser notification once. */
   key: string;
+  chain: ChainKey;
   jobId: bigint;
   text: string;
   dues: Due[];
 }
 
 export interface Attention {
+  chain: ChainKey;
   jobId: bigint;
   text: string;
   dues: Due[];
@@ -78,7 +82,7 @@ function workerName(job: Job): string {
   return displayName(job.worker, job.workerHandle) || "a worker";
 }
 
-/** What changed on each of `me`'s jobs since `prev`, newest job first. */
+/** What changed on each of `me`'s jobs on one chain since `prev`, newest job first. */
 export function diffJobs(prev: Snapshot, jobs: Job[], me: Address, money: Money): Update[] {
   const m = lower(me);
   const out: Update[] = [];
@@ -91,10 +95,10 @@ export function diffJobs(prev: Snapshot, jobs: Job[], me: Address, money: Money)
     if (!before && !involves(j, me)) continue;
     if (before && sameSeen(before, now)) continue;
 
-    const label = `Job #${id}`;
-    const key = `${id}:${now.status}:${now.worker}:${now.applicants}:${now.submittedAt}`;
+    const label = jobLabel(j);
+    const key = `${j.chain}:${id}:${now.status}:${now.worker}:${now.applicants}:${now.submittedAt}`;
     const add = (kind: string, text: string, dues: Due[] = []) =>
-      out.push({ key: `${key}:${kind}`, jobId: j.id, text, dues });
+      out.push({ key: `${key}:${kind}`, chain: j.chain, jobId: j.id, text, dues });
     const isPoster = lower(j.poster) === m;
     const wasWorker = before?.worker === m;
     const isWorker = now.worker === m;
@@ -175,7 +179,7 @@ export function needsAttention(jobs: Job[], me: Address, now: number): Attention
   const m = lower(me);
   const out: Attention[] = [];
   for (const j of jobs) {
-    const label = `Job #${j.id}`;
+    const label = jobLabel(j);
     const isPoster = lower(j.poster) === m;
     const isWorker = lower(j.worker) === m;
     const live = j.status === Status.Open || j.status === Status.Claimed;
@@ -186,20 +190,20 @@ export function needsAttention(jobs: Job[], me: Address, now: number): Attention
         const end = reviewEndsAt(j);
         out.push(
           now <= end
-            ? { jobId: j.id, text: `${label}: review the result. Accept or reject it before payment is released automatically.`, dues: [{ label: "Paid automatically from", at: end }], urgent: true }
-            : { jobId: j.id, text: `${label}: the review period is over. Anyone can now release the payment.`, dues: [], urgent: false },
+            ? { chain: j.chain, jobId: j.id, text: `${label}: review the result. Accept or reject it before payment is released automatically.`, dues: [{ label: "Paid automatically from", at: end }], urgent: true }
+            : { chain: j.chain, jobId: j.id, text: `${label}: the review period is over. Anyone can now release the payment.`, dues: [], urgent: false },
         );
       } else if (live && pastDeadline) {
-        out.push({ jobId: j.id, text: `${label}: the deadline passed without a result. Refund the reward.`, dues: [], urgent: true });
+        out.push({ chain: j.chain, jobId: j.id, text: `${label}: the deadline passed without a result. Refund the reward.`, dues: [], urgent: true });
       } else if (j.status === Status.Open && j.mode === Mode.Pick && j.applicantCount > 0) {
         out.push({
-          jobId: j.id,
+          chain: j.chain, jobId: j.id,
           text: `${label}: ${j.applicantCount} applicant${j.applicantCount === 1 ? "" : "s"} waiting. Assign one.`,
           dues: [{ label: "Deadline", at: j.deadline }],
           urgent: true,
         });
       } else if (dropState(j, now)?.allowed) {
-        out.push({ jobId: j.id, text: `${label}: the worker has not delivered yet. You can drop them and reopen the job.`, dues: [{ label: "Deadline", at: j.deadline }], urgent: false });
+        out.push({ chain: j.chain, jobId: j.id, text: `${label}: the worker has not delivered yet. You can drop them and reopen the job.`, dues: [{ label: "Deadline", at: j.deadline }], urgent: false });
       }
       continue;
     }
@@ -208,24 +212,29 @@ export function needsAttention(jobs: Job[], me: Address, now: number): Attention
       if (j.status === Status.Claimed && !pastDeadline) {
         const dues = [{ label: "Submit by", at: j.deadline }];
         if (j.dropAvailableAt > 0) dues.push({ label: now >= j.dropAvailableAt ? "The poster can drop you since" : "The poster can drop you from", at: j.dropAvailableAt });
-        out.push({ jobId: j.id, text: `${label}: submit your result.`, dues, urgent: true });
+        out.push({ chain: j.chain, jobId: j.id, text: `${label}: submit your result.`, dues, urgent: true });
       } else if (j.status === Status.Submitted) {
         const end = reviewEndsAt(j);
         out.push(
           now <= end
-            ? { jobId: j.id, text: `${label}: your result is in review.`, dues: [{ label: "Paid automatically from", at: end }], urgent: false }
-            : { jobId: j.id, text: `${label}: the review period is over. Release your payment.`, dues: [], urgent: true },
+            ? { chain: j.chain, jobId: j.id, text: `${label}: your result is in review.`, dues: [{ label: "Paid automatically from", at: end }], urgent: false }
+            : { chain: j.chain, jobId: j.id, text: `${label}: the review period is over. Release your payment.`, dues: [], urgent: true },
         );
       }
       continue;
     }
 
     if (lower(j.assignee) === m && j.status === Status.Open && j.mode === Mode.Open && !pastDeadline) {
-      out.push({ jobId: j.id, text: `${label} was posted for you. Claim it to start.`, dues: [{ label: "Deadline", at: j.deadline }], urgent: true });
+      out.push({ chain: j.chain, jobId: j.id, text: `${label} was posted for you. Claim it to start.`, dues: [{ label: "Deadline", at: j.deadline }], urgent: true });
     }
   }
+  return sortAttention(out);
+}
+
+/** Urgent first, then by the nearest deadline. */
+export function sortAttention(list: Attention[]): Attention[] {
   const firstDue = (a: Attention) => Math.min(...a.dues.map((d) => d.at), Number.MAX_SAFE_INTEGER);
-  return out.sort((a, b) => Number(b.urgent) - Number(a.urgent) || firstDue(a) - firstDue(b));
+  return [...list].sort((a, b) => Number(b.urgent) - Number(a.urgent) || firstDue(a) - firstDue(b));
 }
 
 /** localStorage key for one wallet's snapshot on one contract. */

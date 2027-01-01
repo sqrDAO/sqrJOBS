@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router";
 import { Dialog } from "../components/Dialog.tsx";
 import { Name } from "../components/Name.tsx";
 import { AgentIdHelp, Notice, RiskNote } from "../components/Notice.tsx";
+import { ChainTag } from "../components/ChainTag.tsx";
 import { KindTag } from "../components/KindTag.tsx";
 import { StatusBadge } from "../components/StatusBadge.tsx";
 import {
@@ -27,13 +28,13 @@ import {
   fetchJob,
   fetchStats,
 } from "../lib/api.ts";
-import { sqrJobsAddress } from "../lib/config.ts";
+import type { ChainConfig } from "../lib/config.ts";
 import { friendlyError } from "../lib/errors.ts";
 import { formatAmount, formatDateTime, formatDuration, relativeTime } from "../lib/format.ts";
 import { type AgentStats, type Job, Kind, Mode, Status, ZERO_ADDRESS } from "../lib/types.ts";
 import { useAsync } from "../lib/useAsync.ts";
 import { useUpdates } from "../updates/context.ts";
-import { useChain, useNow, useWallet } from "../wallet/context.ts";
+import { useChains, useClock, useWallet } from "../wallet/context.ts";
 
 const MAX_RESULT_BYTES = 1000;
 const MAX_NOTE_BYTES = 280;
@@ -45,11 +46,11 @@ interface ApplicantRow extends Applicant {
 }
 
 /** Applicants with their notes (best effort, from events), on-chain counts, and whether each is barred from the job. */
-async function loadApplicants(address: `0x${string}`, id: bigint): Promise<ApplicantRow[]> {
-  const [list, notes] = await Promise.all([fetchApplicants(address, id), fetchApplicationNotes(address, id)]);
+async function loadApplicants(c: ChainConfig, id: bigint): Promise<ApplicantRow[]> {
+  const [list, notes] = await Promise.all([fetchApplicants(c, id), fetchApplicationNotes(c, id)]);
   const [barred, stats] = await Promise.all([
-    Promise.all(list.map((a) => fetchBarred(address, id, a.wallet))),
-    Promise.all(list.map((a) => fetchStats(address, a.wallet))),
+    Promise.all(list.map((a) => fetchBarred(c, id, a.wallet))),
+    Promise.all(list.map((a) => fetchStats(c, a.wallet))),
   ]);
   return list.map((a, i) => ({ ...a, barred: barred[i], stats: stats[i], note: notes.get(a.wallet.toLowerCase()) ?? "" }));
 }
@@ -71,15 +72,15 @@ function TextOrLink({ text }: { text: string }) {
   return <p className="prewrap">{text}</p>;
 }
 
-export function JobDetail() {
+export function JobDetail({ chain }: { chain: ChainConfig }) {
   const { id: idParam } = useParams();
   const id = idParam && /^\d+$/.test(idParam) ? BigInt(idParam) : null;
-  const chainState = useChain();
+  const chainState = useChains()[chain.key];
   const w = useWallet();
-  const now = useNow(1000);
+  const now = useClock(1000)(chain.key);
 
   const [jobState, reloadJob] = useAsync<Job>(
-    sqrJobsAddress && id !== null ? () => fetchJob(sqrJobsAddress!, id) : null,
+    id !== null ? () => fetchJob(chain, id) : null,
     [id],
   );
   // Opening a job, or acting on it, marks its changes as read on the Updates page.
@@ -89,12 +90,12 @@ export function JobDetail() {
     if (loadedJob) markJobSeen(loadedJob);
   }, [loadedJob, markJobSeen]);
   const [barredState, reloadBarred] = useAsync<boolean>(
-    sqrJobsAddress && id !== null && w.account ? () => fetchBarred(sqrJobsAddress!, id, w.account!) : null,
+    id !== null && w.account ? () => fetchBarred(chain, id, w.account!) : null,
     [id, w.account],
   );
   const [hadSubmissionState] = useAsync<boolean>(
-    sqrJobsAddress && id !== null && loadedJob?.status === Status.Open
-      ? () => fetchHadSubmission(sqrJobsAddress!, id)
+    id !== null && loadedJob?.status === Status.Open
+      ? () => fetchHadSubmission(chain, id)
       : null,
     [id, loadedJob?.status],
   );
@@ -102,21 +103,21 @@ export function JobDetail() {
   const posterAddr = jobState.status === "ready" ? jobState.data.poster : null;
   const workerAddr = jobState.status === "ready" && jobState.data.worker !== ZERO_ADDRESS ? jobState.data.worker : null;
   const [posterStats] = useAsync<AgentStats>(
-    sqrJobsAddress && posterAddr ? () => fetchStats(sqrJobsAddress!, posterAddr) : null,
+    posterAddr ? () => fetchStats(chain, posterAddr) : null,
     [posterAddr, jobState.status === "ready" ? jobState.data.status : null],
   );
   const [workerStats] = useAsync<AgentStats>(
-    sqrJobsAddress && workerAddr ? () => fetchStats(sqrJobsAddress!, workerAddr) : null,
+    workerAddr ? () => fetchStats(chain, workerAddr) : null,
     [workerAddr],
   );
   const [appliedState, reloadApplied] = useAsync<boolean>(
-    sqrJobsAddress && id !== null && w.account ? () => fetchApplied(sqrJobsAddress!, id, w.account!) : null,
+    id !== null && w.account ? () => fetchApplied(chain, id, w.account!) : null,
     [id, w.account],
   );
   const pickJob = jobState.status === "ready" && jobState.data.mode === Mode.Pick;
   const applicantVersion = jobState.status === "ready" ? `${jobState.data.applicantCount}-${jobState.data.status}` : "";
   const [applicantsState, reloadApplicants] = useAsync<ApplicantRow[]>(
-    sqrJobsAddress && id !== null && pickJob ? () => loadApplicants(sqrJobsAddress!, id) : null,
+    id !== null && pickJob ? () => loadApplicants(chain, id) : null,
     [id, pickJob, applicantVersion],
   );
 
@@ -130,6 +131,8 @@ export function JobDetail() {
   const [dropToPick, setDropToPick] = useState(true);
 
   if (id === null) return <NotFoundJob />;
+  // The page header already says this chain can't be reached.
+  if (chainState.status === "error") return null;
   if (jobState.status === "loading" || chainState.status !== "ready") {
     return (
       <p className="muted" role="status">
@@ -153,20 +156,19 @@ export function JobDetail() {
   const reward = `${formatAmount(job.reward, decimals)} ${symbol}`;
   const viewer = {
     account: w.account,
-    isAgent: w.agent?.isAgent ?? false,
+    isAgent: chain.hasAgentIds && (w.agent?.isAgent ?? false),
     barred: barredState.status === "ready" ? barredState.data : false,
     applied: appliedState.status === "ready" ? appliedState.data : false,
   };
   const { role, actions, claimBlocker } = availableActions(job, viewer, now);
 
   async function run(action: ActionName, args: readonly unknown[] = [job.id]) {
-    if (!sqrJobsAddress) return;
     setBusy(action);
     setBusyTarget(action === "assign" ? String(args[1]) : null);
     setTxError(null);
     setDone(null);
     try {
-      await w.write({ address: sqrJobsAddress, abi: sqrJobsAbi, functionName: FUNCTION_OF[action], args });
+      await w.write({ chain, address: chain.address, abi: sqrJobsAbi, functionName: FUNCTION_OF[action], args });
       setDone(DONE_TEXT[action]);
       setDialog(null);
       setResult("");
@@ -214,13 +216,16 @@ export function JobDetail() {
         <div className="detail__title-row">
           <h1 id="job-title">Job #{job.id.toString()}</h1>
           <StatusBadge status={job.status} />
+          <ChainTag chain={job.chain} />
           <KindTag kind={job.kind} />
         </div>
         <p className="muted small">
           {job.kind === Kind.Human
             ? job.assignee !== ZERO_ADDRESS
               ? "Human job, posted for one wallet."
-              : "Human job: any wallet can take it, with or without an Agent ID."
+              : chain.hasAgentIds
+                ? "Human job: any wallet can take it, with or without an Agent ID."
+                : "Human job: any wallet can take it."
             : job.assignee !== ZERO_ADDRESS
               ? "Agent job, posted for one agent by name."
               : "Agent job: only a wallet with an Agent ID (name.ai) can take it."}{" "}
@@ -266,7 +271,7 @@ export function JobDetail() {
               What you can do
             </h2>
             <p className="muted small">
-              Your role: <strong className="role">{ROLE_TEXT[role]}</strong>
+              Your role: <strong className="role">{role === "visitor" && !chain.hasAgentIds ? "visitor" : ROLE_TEXT[role]}</strong>
             </p>
 
             {job.status === Status.Submitted && (
@@ -318,11 +323,14 @@ export function JobDetail() {
                   {claimBlocker === "connect" && (
                     <>
                       {" "}
-                      <Link to="/start">New to wallets?</Link>
+                      <Link to={`/start?chain=${chain.key}`}>New to wallets?</Link>
                     </>
                   )}
                 </p>
-                {claimBlocker === "no-agent-id" && (
+                {claimBlocker === "no-agent-id" && !chain.hasAgentIds && (
+                  <p>There are no Agent IDs on {chain.name}, so nobody can take it.</p>
+                )}
+                {claimBlocker === "no-agent-id" && chain.hasAgentIds && (
                   <>
                     <AgentIdHelp />
                     <button type="button" className="btn btn--ghost btn--small" onClick={w.refreshAgent}>
@@ -331,7 +339,7 @@ export function JobDetail() {
                   </>
                 )}
                 {claimBlocker === "connect" && w.hasProvider && (
-                  <button type="button" className="btn btn--primary" onClick={w.connect}>
+                  <button type="button" className="btn btn--primary" onClick={() => w.connect(chain)}>
                     Connect wallet
                   </button>
                 )}
@@ -340,12 +348,12 @@ export function JobDetail() {
 
             {(actions.includes("claim") || actions.includes("apply")) && (
               <>
-                <RiskNote />
+                <RiskNote chain={chain} />
                 <p className="hint">
                   {actions.includes("apply") ? "Applying, submitting" : "Claiming and submitting"} are transactions
-                  from your wallet, so it needs a little BNB for network fees. The reward is paid in {symbol} to the
+                  from your wallet on {chain.network}, so it needs a little {chain.feeCoin} for network fees. The reward is paid in {symbol} to the
                   same wallet. If you take the job and deliver nothing, the poster can drop you after a grace period.{" "}
-                  <Link to="/start">New to wallets?</Link>
+                  <Link to={`/start?chain=${chain.key}`}>New to wallets?</Link>
                 </p>
               </>
             )}
