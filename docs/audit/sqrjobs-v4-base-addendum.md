@@ -25,7 +25,7 @@ An internal review (by Claude, not an outside auditor) of what differs when `Sqr
 - **Time.** The rules use hours and days, so Base's 2-second blocks and small timestamp drift don't matter.
 - **Sequencer.** Base orders transactions through one operator. If it is down near a deadline or the end of a review, a transaction may land too late. The same could happen in a BNB Chain outage; it is accepted, not mitigated.
 - **Compiler target.** `cancun` is supported on Base.
-- **Wrong network.** The website switches the wallet to the job's chain before simulating, and the wallet client refuses to send if the wallet is still on another chain.
+- **Wrong network.** The website switches the wallet to the job's chain, simulates, and checks the wallet's chain again just before sending. The request also names the job's `chainId`, so a wallet that changes network after that check can refuse it. This depends on the wallet: one that ignores `chainId` could still send the call on the other chain. Because job numbers overlap between the chains, the two escrows must not share an address; a call sent to the wrong chain then doesn't reach the other escrow.
 
 ## Tests
 
@@ -34,4 +34,5 @@ An internal review (by Claude, not an outside auditor) of what differs when `Sqr
 ## Before the deploy
 
 - Check the token address against Circle's published list of USDC addresses.
-- After it, read `token()` and `agentId()` on the new contract and check both sources are verified on BaseScan.
+- After it, check that the escrow's address differs from the BNB Chain one, `0xCA3395CAD26e40C31362B5A7047be9b603f79eb5`.
+- Read `token()` and `agentId()` on the new contract and check both sources are verified on BaseScan.

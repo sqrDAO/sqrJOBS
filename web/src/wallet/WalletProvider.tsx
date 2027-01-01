@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { createWalletClient, custom, getAddress, numberToHex, type Address, type EIP1193Provider } from "viem";
+import { getAddress, numberToHex, type Address, type EIP1193Provider, type WriteContractParameters } from "viem";
 import { agentIdAbi } from "../lib/abis.ts";
 import { clientFor } from "../lib/client.ts";
 import { chainById, CHAINS, type ChainConfig } from "../lib/config.ts";
 import { friendlyError } from "../lib/errors.ts";
 import { useChains, WalletContext, type WalletState, type WriteRequest } from "./context.ts";
+import { sendContractCall } from "./send.ts";
 
 declare global {
   interface Window {
@@ -160,8 +161,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         functionName: req.functionName,
         args: req.args,
       } as Parameters<typeof client.simulateContract>[0]);
-      const wallet = createWalletClient({ account, chain: req.chain.chain, transport: custom(provider) });
-      const hash = await wallet.writeContract(request as Parameters<typeof wallet.writeContract>[0]);
+      const hash = await sendContractCall(provider, account, req.chain, request as WriteContractParameters);
       const receipt = await client.waitForTransactionReceipt({ hash });
       if (receipt.status !== "success") throw new Error("The transaction reverted.");
       return hash;
